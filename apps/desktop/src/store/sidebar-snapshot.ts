@@ -30,6 +30,7 @@ import type { HermesConnection } from '@/global'
 import { sshTargetKey } from '@/lib/connection-scoped'
 import { readKey, writeKey } from '@/lib/storage'
 import { $sessionListProfileScope, ALL_PROFILES, normalizeProfileKey } from '@/store/profile'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 import { $connection, $sessions, setSessions, setSessionsLoading } from '@/store/session'
 import type { SessionInfo } from '@/types/hermes'
 
@@ -125,7 +126,10 @@ function snapshotProfile(profileScope: string): string {
 export function sidebarSnapshotScopeKey(machine: string, profileScope: string): string {
   // `|` as the delimiter: encodeURIComponent encodes it inside either part, so
   // a base URL or profile name can never split into another component.
-  return `${SIDEBAR_SNAPSHOT_KEY_PREFIX}.${encodeURIComponent(machine)}|${encodeURIComponent(
+  const space = $saasProfileScope.get()
+  const owner = space === undefined ? machine : JSON.stringify([machine, space])
+
+  return `${SIDEBAR_SNAPSHOT_KEY_PREFIX}.${encodeURIComponent(owner)}|${encodeURIComponent(
     snapshotProfile(profileScope)
   )}`
 }
@@ -779,6 +783,11 @@ export function installSidebarSnapshotBoot(): void {
         ensureSidebarSnapshotForScope(scope)
       }
     }
+  })
+  $saasProfileScope.listen(() => {
+    const scope = currentSidebarSnapshotScope()
+
+    if (connectionObserved && scope) {ensureSidebarSnapshotForScope(scope)}
   })
   $sessionListProfileScope.subscribe(() => {
     const scope = currentSidebarSnapshotScope()

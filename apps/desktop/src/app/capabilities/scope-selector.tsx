@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { activeGatewayConnectionId } from '@/store/gateway'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
+import { $saasProfileScope, saasAgentLabel, saasProfileVisible, visibleRoster } from '@/store/saas-profile-scope'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { useOnProfileSwitch } from '../hooks/use-on-profile-switch'
@@ -75,6 +76,10 @@ export function useCapabilityScope({
       : profile
   })
 
+  const space = useStore($saasProfileScope)
+  const pickedProfile = typeof scopeOverride === 'object' ? scopeOverride?.profile : scopeOverride
+  const override = saasProfileVisible(pickedProfile) ? scopeOverride : null
+
   // The picked row, as the selector names it.
   const selection: ProfileScope = useMemo(
     () =>
@@ -82,8 +87,8 @@ export function useCapabilityScope({
         ? fixedConnection
           ? { connectionId: fixedConnection, profile: fixedProfile }
           : fixedProfile
-        : (scopeOverride ?? activeProfile ?? null),
-    [activeProfile, fixedConnection, fixedProfile, scopeOverride]
+        : (override ?? activeProfile ?? null),
+    [activeProfile, fixedConnection, fixedProfile, override]
   )
 
   const selectionKey = profileScopeKey(selection)
@@ -93,7 +98,7 @@ export function useCapabilityScope({
   const scopeConnectionId = profileScopeConnectionId(selection)
 
   const { data: profilesData } = useQuery({
-    queryKey: CAPABILITY_PROFILES_KEY,
+    queryKey: space === undefined ? CAPABILITY_PROFILES_KEY : [...CAPABILITY_PROFILES_KEY, space],
     queryFn: () => getProfiles(),
     staleTime: 60_000,
     // Pinned scope never shows the selector, so don't fetch the roster for it.
@@ -119,8 +124,8 @@ export function useCapabilityScope({
   const multiConnection = (registryData?.connections.length ?? 0) > 1
 
   const { data: rosterData, isPending: rosterPending } = useQuery({
-    queryKey: ['capabilities-agent-roster'],
-    queryFn: () => rosterBridge!(),
+    queryKey: space === undefined ? ['capabilities-agent-roster'] : ['capabilities-agent-roster', space],
+    queryFn: async () => visibleRoster(await rosterBridge!()),
     staleTime: 60_000,
     enabled: !fixedProfile && multiConnection
   })
@@ -150,18 +155,18 @@ export function useCapabilityScope({
         key: `${agent.connectionId}::${agent.profile}`,
         label:
           agent.connectionId === activeId
-            ? `${agent.profile} — ${agent.connectionLabel} (current)`
-            : `${agent.profile} — ${agent.connectionLabel}`,
+            ? `${saasAgentLabel(agent.profile, agent.profileMetadata?.display_name) ?? agent.profile} — ${agent.connectionLabel} (current)`
+            : `${saasAgentLabel(agent.profile, agent.profileMetadata?.display_name) ?? agent.profile} — ${agent.connectionLabel}`,
         value: `${agent.connectionId}::${agent.profile}`
       }))
     }
 
     return (profilesData?.profiles ?? []).map(p => ({
       key: p.name,
-      label: p.is_default ? 'Hermes (default)' : p.name,
+      label: p.is_default && space === undefined ? 'Hermes (default)' : saasAgentLabel(p.name, p.display_name) ?? p.name,
       value: p.name
     }))
-  }, [multiConnection, profilesData, rosterData])
+  }, [multiConnection, profilesData, rosterData, space])
 
   // The selector's current value must match one option's value exactly. On the
   // roster path an ambient (non-override) scope is the active gateway's

@@ -27,6 +27,7 @@ import {
 } from '@/lib/storage'
 import type { SessionInfo, UsageStats } from '@/types/hermes'
 
+import { $saasProfileScope, saasProfileVisible } from './saas-profile-scope'
 import { $removedSessionIds, isSessionRemovalPending, tombstoneRowIds } from './session-removal'
 import type { SessionOwnerRoute, SessionOwnerScope } from './session-request-router'
 import { clearUnreadOnOpen } from './session-unread-remote'
@@ -108,7 +109,10 @@ function profileNavigationKey(base: string, profile: string): string {
   // different gateways share this localStorage area — restoring one
   // gateway's remembered session under another navigates to a session that
   // backend has never seen (#77318).
-  return `${base}.profile.${encodeURIComponent(key)}${activeConnectionScopeSuffix()}`
+  const space = $saasProfileScope.get()
+  const suffix = space === undefined ? '' : '.space.' + (space ?? 'personal')
+
+  return `${base}.profile.${encodeURIComponent(key)}${activeConnectionScopeSuffix()}${suffix}`
 }
 
 // Discard legacy global keys once per tick. A module-level flag avoids
@@ -1536,10 +1540,30 @@ export const setConnection = (next: Updater<HermesConnection | null>) => {
 }
 
 export const setGatewayState = (next: Updater<ConnectionState>) => updateAtom($gatewayState, next)
-export const setSessions = (next: Updater<SessionInfo[]>) => updateAtom($sessions, next)
+// Only discard discovery lists. Owner hints for running/background tasks stay bound.
+$saasProfileScope.listen(() => {
+  $sessions.set([])
+  $cronSessions.set([])
+  $messagingSessions.set([])
+  $sessionProfilesFailed.set([])
+  $sessionProfilesUsage.set({})
+  $sessionProfilesTruncated.set({})
+  $messagingPlatformTotals.set({})
+  $messagingTruncated.set(false)
+  $corruptSessionStores.set([])
+})
+
+function publishList(store: AppAtom<SessionInfo[]>, next: Updater<SessionInfo[]>) {
+  const rows = typeof next === 'function' ? next(store.get()) : next
+  const visible = (row: SessionInfo) => saasProfileVisible(row.profile)
+
+  store.set($saasProfileScope.get() === undefined || rows.every(visible) ? rows : rows.filter(visible))
+}
+
+export const setSessions = (next: Updater<SessionInfo[]>) => publishList($sessions, next)
 export const setUnlistedSessionOwnerRows = (next: Updater<SessionInfo[]>) => updateAtom($unlistedSessionOwnerRows, next)
-export const setCronSessions = (next: Updater<SessionInfo[]>) => updateAtom($cronSessions, next)
-export const setMessagingSessions = (next: Updater<SessionInfo[]>) => updateAtom($messagingSessions, next)
+export const setCronSessions = (next: Updater<SessionInfo[]>) => publishList($cronSessions, next)
+export const setMessagingSessions = (next: Updater<SessionInfo[]>) => publishList($messagingSessions, next)
 export const setMessagingPlatformTotals = (next: Updater<Record<string, number>>) =>
   updateAtom($messagingPlatformTotals, next)
 export const setMessagingTruncated = (next: Updater<boolean>) => updateAtom($messagingTruncated, next)

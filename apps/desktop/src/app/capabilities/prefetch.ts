@@ -1,6 +1,7 @@
 import { getProfiles, getSkills, getToolsets } from '@/hermes'
 import { queryClient } from '@/lib/query-client'
 import { $activeGatewayProfile } from '@/store/profile'
+import { $saasProfileScope, saasProfileVisible } from '@/store/saas-profile-scope'
 
 import { CAPABILITY_PROFILES_KEY } from './scope-selector'
 import { skillsQueryKey } from './skills/skills-data'
@@ -14,6 +15,8 @@ const PREFETCH_STALE_MS = 30_000
 
 export async function prefetchCapabilitiesInventory(): Promise<void> {
   const scope = $activeGatewayProfile.get() ?? null
+  const space = $saasProfileScope.get()
+  if (!saasProfileVisible(scope)) {return}
 
   await Promise.all([
     queryClient.prefetchQuery({
@@ -28,7 +31,7 @@ export async function prefetchCapabilitiesInventory(): Promise<void> {
     }),
     queryClient.prefetchQuery({
       queryFn: () => getProfiles(),
-      queryKey: CAPABILITY_PROFILES_KEY,
+      queryKey: space === undefined ? CAPABILITY_PROFILES_KEY : [...CAPABILITY_PROFILES_KEY, space],
       staleTime: PREFETCH_STALE_MS
     })
   ])

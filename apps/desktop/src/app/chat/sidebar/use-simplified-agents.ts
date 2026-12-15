@@ -19,6 +19,7 @@ import {
   machineOrderKey
 } from '@/store/portal-agent-order'
 import { $profiles, defaultAgentDisplayName } from '@/store/profile'
+import { saasProfileVisible } from '@/store/saas-profile-scope'
 import { secondaryWindowOwnerRoute } from '@/store/windows'
 
 import { gatewayLabel } from './gateway-group-model'
@@ -223,6 +224,7 @@ export function useSimplifiedAgents(sessions: SessionInfo[]) {
     const known = new Set([...agents.values()].map(agentKey))
 
     for (const session of sessions) {
+      if (!saasProfileVisible(session.profile)) {continue}
       const sessionConnectionId = session.connection_id || profileOwner
 
       if (pinnedConnectionId && sessionConnectionId !== pinnedConnectionId) {

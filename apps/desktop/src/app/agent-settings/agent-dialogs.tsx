@@ -13,6 +13,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { refreshFleetRoster } from '@/store/fleet-roster'
 import { notifyError } from '@/store/notifications'
 import { profileLabel, refreshProfiles } from '@/store/profile'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 import type { ProfileInfo } from '@/types/hermes'
 
 import { useBotModeLoaded } from '../chat/sidebar/simplified-bot-chat-row'
@@ -38,10 +39,15 @@ export type AgentDialogTarget =
   | { kind: 'delete' | 'rename'; owner: AgentRouteOwner; profile: ProfileInfo }
 
 /** The owner's profile list, as its page's General settings reads it (one cache row). */
-export const agentProfilesQuery = (owner: AgentRouteOwner) => ({
-  queryKey: [...agentSettingsKey(owner), 'profiles'],
-  queryFn: () => getProfiles(owner)
-})
+export function useAgentProfilesQuery(owner: AgentRouteOwner) {
+  const space = useStore($saasProfileScope)
+  const key = [...agentSettingsKey(owner), 'profiles']
+
+  return {
+    queryKey: space === undefined ? key : [...key, space],
+    queryFn: () => getProfiles(owner)
+  }
+}
 
 /** After an agent is created, renamed or deleted, everything that lists agents re-reads: the window's
  *  own list (`$profiles`, which the agent list and an agent page's header read) when the agent lives
@@ -88,7 +94,7 @@ export function AgentDialog({ target, onClose, onRenamed }: AgentDialogProps) {
   const overview = useAgentOverviewCopy()
   const navigate = useNavigate()
   const { owner } = target
-  const profiles = useQuery({ ...agentProfilesQuery(owner), enabled: !('profile' in target) })
+  const profiles = useQuery({ ...useAgentProfilesQuery(owner), enabled: !('profile' in target) })
   const refresh = () => refreshAgentLists(owner, t.profiles.failedLoad)
 
   // A delete that finishes after the user moved on must not pull them back.

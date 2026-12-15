@@ -25,6 +25,7 @@ import {
 } from '@/store/layout'
 import { captureMembershipWriteEpoch, keepLandedPortalMemberships } from '@/store/portal-projects-sync'
 import { messagingTotalsKey, normalizeProfileKey, sidebarProfileForScope } from '@/store/profile'
+import { saasViewRevision } from '@/store/saas-profile-scope'
 import {
   $messagingSessions,
   $selectedStoredSessionId,
@@ -358,7 +359,9 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
     // Same removal-race guard as the recents refresh (#123685).
     const removalSnapshot = captureSessionTombstoneGenerations()
 
+    const revision = saasViewRevision()
     const owns = () =>
+      revision === saasViewRevision() &&
       refreshMessagingSessionsRequestRef.current === requestId &&
       sidebarFetchProfile(profileScopeRef.current) === sessionProfile
 
@@ -468,7 +471,9 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
       // before an archive could commit and can outlive the tombstone prune.
       const removalSnapshot = captureSessionTombstoneGenerations()
 
+      const revision = saasViewRevision()
       const owns = () =>
+        revision === saasViewRevision() &&
         loadMoreMessagingRequestRef.current[requestKey] === requestId &&
         sidebarFetchProfile(profileScopeRef.current) === sessionProfile
 
@@ -601,7 +606,9 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
       const surfaceEmptyError = shouldOfferEmptyListRetry(showLoading)
       beginRefreshLoadingUi(showLoading, surfaceEmptyError, shouldPublish)
 
+      const revision = saasViewRevision()
       const owns = () =>
+        revision === saasViewRevision() &&
         shouldPublish() &&
         refreshSessionsRequestRef.current === requestId &&
         sidebarFetchProfile(profileScopeRef.current) === sessionProfile
@@ -883,7 +890,7 @@ export function useSessionListActions({ profileScope }: UseSessionListActionsArg
         // a newer switch owns its wipe-raised barrier. Switch generation, not
         // activation epoch, preserves release after a failed source activation;
         // an explicit owner predicate can still revoke that right.
-        if (shouldPublish() && refreshSessionsRequestRef.current === requestId && isCurrentGatewaySwitch(switchToken)) {
+        if (owns() && isCurrentGatewaySwitch(switchToken)) {
           setSessionsLoading(false)
         }
       }

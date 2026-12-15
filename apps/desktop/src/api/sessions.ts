@@ -1,7 +1,7 @@
 import { isMissingRestEndpoint, isUnroutedRestPath } from '@/lib/gateway-rpc'
 import { maybeBackfillLegacySessionOwners } from '@/lib/legacy-session-owner-backfill'
 import { stampRowsWithOwningConnection } from '@/lib/session-owner-stamp'
-import { saasProfileVisible } from '@/store/saas-profile-scope'
+import { $saasProfileScope, saasProfileVisible, saasViewRevision, visibleProfiles } from '@/store/saas-profile-scope'
 import {
   pageHonorsLatestOrder,
   recordTranscriptTail,
@@ -142,6 +142,20 @@ function pageWindow(sessions: SessionInfo[], limit: number): SessionInfo[] {
   return [...kept, ...pinnedBackfill]
 }
 
+function scopePage(result: PaginatedSessions): PaginatedSessions {
+  if ($saasProfileScope.get() === undefined) {return result}
+  const totals = visibleProfiles(result.profile_totals)
+  const sessions = result.sessions.filter(item => saasProfileVisible(item.profile))
+
+  return {
+    ...result, sessions,
+    total: totals ? Object.values(totals).reduce((sum, count) => sum + count, 0) : sessions.length,
+    profile_totals: totals,
+    errors: result.errors?.filter(item => saasProfileVisible(item.profile)),
+    storage: visibleProfiles(result.storage)
+  }
+}
+
 export async function listSessions(
   limit = 40,
   minMessages = 0,
@@ -150,7 +164,7 @@ export async function listSessions(
 ): Promise<PaginatedSessions> {
   const owner = captureListOwner()
 
-  const result = await hermesApi<PaginatedSessions>({
+  const response = await hermesApi<PaginatedSessions>({
     ...profileScoped(),
     path:
       `/api/sessions?limit=${limit}&offset=0&min_messages=${Math.max(0, minMessages)}` +
@@ -158,9 +172,11 @@ export async function listSessions(
     timeoutMs: SESSION_LIST_REQUEST_TIMEOUT_MS
   })
 
+  const result = scopePage(response)
+
   return {
     ...result,
-    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions.filter(item => saasProfileVisible(item.profile)), owner, true), limit),
+    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions, owner, true), limit),
     offset: 0
   }
 }
@@ -194,7 +210,7 @@ export async function listAllProfileSessions(
     ? `&exclude_sources=${encodeURIComponent(filter.excludeSources.join(','))}`
     : ''
 
-  const result = await hermesApi<PaginatedSessions>({
+  const response = await hermesApi<PaginatedSessions>({
     ...listProfileScoped(profile),
     path:
       `/api/profiles/sessions?limit=${limit}&offset=${Math.max(0, offset)}&min_messages=${Math.max(0, minMessages)}` +
@@ -202,9 +218,11 @@ export async function listAllProfileSessions(
     timeoutMs: SESSION_LIST_REQUEST_TIMEOUT_MS
   })
 
+  const result = scopePage(response)
+
   return {
     ...result,
-    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions.filter(item => saasProfileVisible(item.profile)), owner, true), limit),
+    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions, owner, true), limit),
     offset: Math.max(0, offset)
   }
 }
@@ -408,6 +426,25 @@ export async function listSidebarSessions(req: SidebarSessionsRequest): Promise<
     return listSidebarSessionsLegacy(req)
   }
 
+  if ($saasProfileScope.get() !== undefined) {
+    result = {
+      ...result,
+      storage: visibleProfiles(result.storage),
+      profiles_failed: visibleProfiles(result.profiles_failed),
+      errors: result.errors?.filter(item => saasProfileVisible(item.profile))
+    }
+    for (const key of ['recents', 'cron', 'messaging'] as const) {
+      const slice = result[key]
+      if (!slice) {continue}
+      result[key] = {
+        ...slice,
+        profiles_truncated: visibleProfiles(slice.profiles_truncated),
+        profiles_usage: visibleProfiles(slice.profiles_usage),
+        profiles_failed: visibleProfiles(slice.profiles_failed),
+        errors: slice.errors?.filter(item => saasProfileVisible(item.profile))
+      }
+    }
+  }
   const sliceErrors = (slice?: SidebarSessionSlice) =>
     slice?.errors?.length ? slice.errors : result.errors?.length ? result.errors : undefined
   const recentsErrors = sliceErrors(result.recents)
@@ -644,14 +681,20 @@ export async function setSessionProjectMembershipRemote(
 // showing: an unscoped request lands on the primary backend, which searches
 // its launch profile's state.db whatever profile the sidebar is on. `null`
 // asks the primary on purpose; omitted follows the ambient request profile.
-export function searchSessions(query: string, profile?: null | string): Promise<SessionSearchResponse> {
+export async function searchSessions(query: string, profile?: null | string): Promise<SessionSearchResponse> {
   const scope = profileScoped(profile)
   const suffix = scope.profile ? `&profile=${encodeURIComponent(scope.profile)}` : ''
 
-  return hermesApi<SessionSearchResponse>({
+  if (!saasProfileVisible(scope.profile)) {return { results: [] }}
+  const revision = saasViewRevision()
+  const response = await hermesApi<SessionSearchResponse>({
     ...scope,
     path: `/api/sessions/search?q=${encodeURIComponent(query)}${suffix}`
   })
+
+  if (revision !== saasViewRevision()) {return { results: [] }}
+
+  return { ...response, results: response.results.filter(hit => saasProfileVisible(hit.profile || scope.profile)) }
 }
 
 // Resolves a single session row by id on one backend (the active profile, or

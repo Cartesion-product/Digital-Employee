@@ -6,6 +6,7 @@ import type { SessionInfo, SessionSearchResponse } from '@/hermes'
 import { CANONICAL_CHAT_TITLE } from '@/plugins/hermes-bots/canonical-chat'
 import { $fleetRoster } from '@/store/fleet-roster'
 import { $profiles } from '@/store/profile'
+import { $saasProfileScope, saasProfileVisible, saasViewRevision } from '@/store/saas-profile-scope'
 
 import { searchResultToSession } from './search-result-to-session'
 import { sessionRowKey, useAmbientOwnerConnectionId } from './simplified-session-identity'
@@ -18,6 +19,7 @@ interface SearchScope {
 
 /** Only v2 searches the union of agents; classic keeps its existing search contract. */
 export function useSimplifiedSessionSearch(query: string) {
+  const space = useStore($saasProfileScope)
   const profiles = useStore($profiles)
   const roster = useStore($fleetRoster)
   const owner = useSimplifiedOwner()
@@ -38,6 +40,7 @@ export function useSimplifiedSessionSearch(query: string) {
   const scopes = new Map<string, SearchScope>()
 
   const addScope = (connectionId: string | undefined, profile: string) => {
+    if (!saasProfileVisible(profile)) {return}
     const pinned = (connectionId ?? '').trim()
     const scope = pinned ? { connectionId: pinned, profile } : { profile }
     const key = JSON.stringify([pinned || ambientConnection || '', profile])
@@ -57,6 +60,7 @@ export function useSimplifiedSessionSearch(query: string) {
 
   const scopeKey = JSON.stringify([...scopes.values()])
   useEffect(() => {
+    const revision = saasViewRevision()
     let cancelled = false
     setState({ rows: [], reportedActivity: new Map(), pending: Boolean(query), failed: false })
 
@@ -86,7 +90,7 @@ export function useSimplifiedSessionSearch(query: string) {
 
           // Canonical chats have their own row and opening flow; never expose ordinary session actions.
           return response.results
-            .filter(hit => hit.title !== CANONICAL_CHAT_TITLE)
+            .filter(hit => hit.title !== CANONICAL_CHAT_TITLE && saasProfileVisible(hit.profile || scope.profile))
             .map(hit => ({
               connectionId,
               profile: (hit.profile ?? '').trim() || scope.profile,
@@ -96,7 +100,7 @@ export function useSimplifiedSessionSearch(query: string) {
         })
       )
 
-      if (!cancelled) {
+      if (!cancelled && revision === saasViewRevision()) {
         const hits = results.flatMap(result => (result.status === 'fulfilled' ? result.value : []))
         const rows = new Map<string, SessionInfo>()
         const reportedActivity = new Map<string, number>()
@@ -131,7 +135,7 @@ export function useSimplifiedSessionSearch(query: string) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [ambientConnection, query, scopeKey])
+  }, [ambientConnection, query, scopeKey, space])
 
-  return state
+  return space === undefined ? state : { ...state, rows: state.rows.filter(row => saasProfileVisible(row.profile)) }
 }

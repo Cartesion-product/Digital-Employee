@@ -54,6 +54,7 @@ import type { SessionOwnerRoute } from '@/store/session-request-router'
 import { reloadOpenStarmapGraph, resetStarmapGraph } from '@/store/starmap'
 import type { ProfileInfo, UnfinishedProfileDelete } from '@/types/hermes'
 
+import { $saasProfileScope, saasAgentLabel } from './saas-profile-scope'
 import { $sessionListSpansProfiles } from './shell-policy'
 
 // Canonical key for a profile: trimmed, empty → "default". Used everywhere we
@@ -72,7 +73,7 @@ export const DEFAULT_AGENT_DISPLAY_NAME = 'Hermes'
  *  `Hermes`, every other name is returned untouched (including whitespace —
  *  callers that care trim first). Never use the result as an identity. */
 export function defaultAgentDisplayName(name: string): string {
-  return name.trim().toLowerCase() === 'default' ? DEFAULT_AGENT_DISPLAY_NAME : name
+  return saasAgentLabel(name) ?? (name.trim().toLowerCase() === 'default' ? DEFAULT_AGENT_DISPLAY_NAME : name)
 }
 
 // Presentation-only label: the display_name from profile.yaml when set (e.g. a
@@ -156,6 +157,16 @@ export function invalidateProfileListFetches(): void {
 // the Manage Profiles panel can join mid-flight. Dedupe so concurrent callers
 // share one retry chain instead of stampeding /api/profiles (#70679).
 let refreshInFlight: Promise<ProfileInfo[]> | null = null
+
+$saasProfileScope.listen(() => {
+  invalidateProfileListFetches()
+  batch(() => {
+    $profiles.set(NO_PROFILES)
+    $unfinishedProfileDeletes.set(NO_UNFINISHED_DELETES)
+    $profilesByConnection.set(new Map())
+    $unfinishedDeletesByConnection.set(new Map())
+  })
+})
 
 export function refreshProfiles(): Promise<ProfileInfo[]> {
   if (refreshInFlight) {

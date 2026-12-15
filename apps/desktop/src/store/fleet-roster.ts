@@ -4,6 +4,8 @@ import type { DesktopAgentRoster, DesktopConnectionsRegistry, DesktopRosterAgent
 import { $connectionsRegistry, sshRemoteProfile } from '@/store/connection-registry-state'
 import { noteRosterAnswered } from '@/store/connection-sockets'
 
+import { $saasProfileScope, saasViewRevision, visibleRoster } from './saas-profile-scope'
+
 // The union agent roster — every profile on every registered gateway — as
 // Electron enumerates it over REST/SSH (`hermes:agents:roster`). Bot Mode and
 // the Capabilities scope selector already read it; the Sessions profile rail
@@ -181,7 +183,9 @@ export async function refreshFleetRoster(options: { force?: boolean } = {}): Pro
 
   if (inflight) {
     if (options.force) {
+      const queueRevision = saasViewRevision()
       forcedRefresh ??= inflight.then(() => {
+        if (queueRevision !== saasViewRevision()) {return}
         forcedRefresh = null
 
         return refreshFleetRoster({ force: true })
@@ -194,11 +198,13 @@ export async function refreshFleetRoster(options: { force?: boolean } = {}): Pro
   }
 
   const askedAt = Date.now()
+  const revision = saasViewRevision()
 
   inflight = bridge()
     .then(roster => {
+      if (revision !== saasViewRevision()) {return}
       const previous = $fleetRoster.get()
-      const next = reconcileFleetRoster(previous, roster)
+      const next = reconcileFleetRoster(previous, visibleRoster(roster))
 
       if (next !== previous) {
         $fleetRoster.set(next)
@@ -213,14 +219,17 @@ export async function refreshFleetRoster(options: { force?: boolean } = {}): Pro
       console.warn('[fleet-roster] enumeration failed; keeping the previous roster', error)
     })
     .finally(() => {
-      inflight = null
+      if (revision === saasViewRevision()) {inflight = null}
     })
 
   return inflight
 }
 
-/** @internal */
-export function _resetFleetRosterForTests(): void {
+$saasProfileScope.listen(clearRoster)
+
+export const _resetFleetRosterForTests = clearRoster
+
+function clearRoster(): void {
   $fleetRoster.set(null)
   fetchedAt = 0
   inflight = null

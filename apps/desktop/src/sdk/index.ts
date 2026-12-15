@@ -73,6 +73,7 @@ import {
   setActiveProfile,
   setShowAllProfiles
 } from '@/store/profile'
+import { visibleRoster } from '@/store/saas-profile-scope'
 import {
   $activeSessionId,
   $connection,
@@ -725,7 +726,7 @@ export const host = {
       throw new Error('This Desktop build cannot enumerate multi-source agents. Update Hermes Desktop.')
     }
 
-    return roster()
+    return visibleRoster(await roster())
   },
 
   /** Pre-dial an agent's socket on ITS source — the (connection, profile)

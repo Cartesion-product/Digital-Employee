@@ -1,7 +1,9 @@
+import { useStore } from '@nanostores/react'
 import { useEffect, useState } from 'react'
 
 import { searchSessions, type SessionSearchResult } from '@/hermes'
-import { ALL_PROFILES, normalizeProfileKey } from '@/store/profile'
+import { $profiles, ALL_PROFILES, normalizeProfileKey } from '@/store/profile'
+import { $saasProfileScope, saasProfileVisible, saasViewRevision } from '@/store/saas-profile-scope'
 
 const SEARCH_DEBOUNCE_MS = 200
 
@@ -17,32 +19,39 @@ export interface ServerSessionSearch {
  * profile is on screen. "All profiles" asks the primary as before.
  */
 export function useServerSessionSearch(query: string, profileScope: string): ServerSessionSearch {
+  const space = useStore($saasProfileScope)
+  const profiles = useStore($profiles)
   const [serverMatches, setServerMatches] = useState<SessionSearchResult[]>([])
   const [searchPending, setSearchPending] = useState(false)
-  const profile = profileScope === ALL_PROFILES ? null : normalizeProfileKey(profileScope)
+  const selected = profileScope === ALL_PROFILES ? null : normalizeProfileKey(profileScope)
+  const profile = space && !saasProfileVisible(selected)
+    ? profiles.find(item => saasProfileVisible(item.name))?.name ?? null
+    : selected
 
   useEffect(() => {
-    if (!query) {
+    if (!query || !saasProfileVisible(profile)) {
       setServerMatches([])
       setSearchPending(false)
 
       return
     }
 
+    const revision = saasViewRevision()
     let cancelled = false
 
+    setServerMatches([])
     setSearchPending(true)
 
     const id = window.setTimeout(() => {
       void searchSessions(query, profile)
         .then(res => {
-          if (!cancelled) {
+          if (!cancelled && revision === saasViewRevision()) {
             setServerMatches(res.results)
           }
         })
         .catch(() => undefined)
         .finally(() => {
-          if (!cancelled) {
+          if (!cancelled && revision === saasViewRevision()) {
             setSearchPending(false)
           }
         })
@@ -52,7 +61,7 @@ export function useServerSessionSearch(query: string, profileScope: string): Ser
       cancelled = true
       window.clearTimeout(id)
     }
-  }, [query, profile])
+  }, [query, profile, space])
 
-  return { searchPending, serverMatches }
+  return { searchPending, serverMatches: serverMatches.filter(hit => saasProfileVisible(hit.profile || profile)) }
 }

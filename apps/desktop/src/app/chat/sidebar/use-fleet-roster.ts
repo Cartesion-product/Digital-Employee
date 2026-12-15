@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 
 import { refreshFleetRoster } from '@/store/fleet-roster'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 import { $gatewayState } from '@/store/session'
 
 /**
@@ -24,6 +25,7 @@ export function useFleetRoster(enabled: boolean): void {
 
     void refreshFleetRoster()
 
+    const offSpace = $saasProfileScope.listen(() => void refreshFleetRoster({ force: true }))
     const onFocus = () => void refreshFleetRoster()
 
     const onVisibility = () => {
@@ -51,6 +53,7 @@ export function useFleetRoster(enabled: boolean): void {
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisibility)
       offRegistry?.()
+      offSpace()
       offGateway()
     }
   }, [enabled])

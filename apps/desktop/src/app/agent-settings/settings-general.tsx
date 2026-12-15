@@ -39,7 +39,7 @@ import { PageCard, PageSection } from '../redesign/page-section'
 import { ListRow, ToggleRow } from '../settings/primitives'
 import { settingsScopeLabel } from '../settings/profile-scope'
 
-import { agentProfilesQuery, useAgentDialogs } from './agent-dialogs'
+import { useAgentDialogs, useAgentProfilesQuery } from './agent-dialogs'
 import { type AgentRouteOwner, agentSettingsKey, type AgentSettingsOwner } from './data'
 import { useDefaultAgent } from './default-agent'
 import { useOverviewActionsCopy } from './overview-actions-copy'
@@ -84,7 +84,7 @@ export function AgentGeneralSettings({
 
   const { open, dialogs } = useAgentDialogs({ onRenamed: onProfileRenamed })
   const redesign = usePortalShell()
-  const profiles = useQuery(agentProfilesQuery(owner))
+  const profiles = useQuery(useAgentProfilesQuery(owner))
   const profile = profiles.data?.profiles.find(item => item.name === owner.profile)
   const defaultAgent = useDefaultAgent(owner, profile)
 

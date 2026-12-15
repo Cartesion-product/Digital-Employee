@@ -150,6 +150,19 @@ async function renderSkills(
   return result!
 }
 
+it('does not load a personal profile pinned by a stale link in an enterprise space', async () => {
+  const { $saasProfileScope } = await import('@/store/saas-profile-scope')
+  $saasProfileScope.set('saas-tenant-0123456789abcdef0123-')
+  try {
+    const view = await renderSkills('default')
+    expect(view.getByText('请先在当前空间打开一个智能体。')).toBeTruthy()
+    expect(getSkills).not.toHaveBeenCalled()
+    expect(getToolsets).not.toHaveBeenCalled()
+  } finally {
+    $saasProfileScope.set(undefined)
+  }
+})
+
 beforeEach(() => {
   $shellChoice.set(true)
   $catalogCardView.set(true)

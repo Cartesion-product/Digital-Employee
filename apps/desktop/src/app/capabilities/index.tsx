@@ -15,6 +15,7 @@ import { useStoreSelector } from '@/lib/use-session-slice'
 import { $gateway, activeGatewayConnectionId } from '@/store/gateway'
 import { OFFICIAL_SKILLS_KEY } from '@/store/hub-actions'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
+import { $saasProfileScope, saasProfileVisible } from '@/store/saas-profile-scope'
 import { $capabilitiesManagedPerAgent } from '@/store/shell-policy'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -94,7 +95,20 @@ interface CapabilitiesViewProps extends React.ComponentProps<'section'> {
  *  per tab. Each tab owns its list, detail pane and writes; the two installed
  *  lists are fetched here because the tab pills count them for the tab the user
  *  is NOT on. */
-export function CapabilitiesView({
+export function CapabilitiesView(props: CapabilitiesViewProps) {
+  const space = useStore($saasProfileScope)
+  const active = useStore($activeGatewayProfile)
+
+  // On a space switch the gateway may still serve the previous agent until a new
+  // chat starts. Never mount a settings editor or issue reads for that old owner.
+  if (space !== undefined && !saasProfileVisible(props.fixedProfile ?? active)) {
+    return <p className="p-6 text-sm text-muted-foreground" role="status">请先在当前空间打开一个智能体。</p>
+  }
+
+  return <ScopedCapabilitiesView key={space ?? ''} {...props} />
+}
+
+function ScopedCapabilitiesView({
   embedded = false,
   installedPluginsOnly = false,
   fixedConnection,

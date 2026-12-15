@@ -1,4 +1,4 @@
-import { saasProfileVisible } from '@/store/saas-profile-scope'
+import { $saasProfileScope, saasAgentLabel, saasProfileVisible, saasViewRevision } from '@/store/saas-profile-scope'
 import { forgetUserDeviceAgent } from '@/store/user-device'
 import type {
   ProfileCreatePayload,
@@ -11,12 +11,22 @@ import type {
 import { $apiRequestScope, capabilityScoped, hermesApi, type ProfileScope, STARTUP_REQUEST_TIMEOUT_MS } from './client'
 
 export async function getProfiles(scope?: ProfileScope): Promise<ProfilesResponse> {
+  const revision = saasViewRevision()
   const response = await hermesApi<ProfilesResponse>({
     ...(scope === undefined ? {} : capabilityScoped(scope)),
     path: '/api/profiles',
     timeoutMs: STARTUP_REQUEST_TIMEOUT_MS
   })
-  return { ...response, profiles: response.profiles.filter(item => saasProfileVisible(item.name)) }
+  if (revision !== saasViewRevision()) {return { profiles: [] }}
+  if ($saasProfileScope.get() === undefined) {return response}
+
+  return {
+    ...response,
+    profiles: response.profiles.filter(item => saasProfileVisible(item.name)).map(item => ({
+      ...item, display_name: saasAgentLabel(item.name, item.display_name)
+    })),
+    unfinished_deletes: response.unfinished_deletes?.filter(item => saasProfileVisible(item.name))
+  }
 }
 
 /**
