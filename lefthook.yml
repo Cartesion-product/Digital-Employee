@@ -55,4 +55,6 @@ pre-push:
   jobs:
     - name: fast changed-files lint, typecheck, and guards
       use_stdin: true
-      run: "{just} pre-push --from-stdin"
+      # Pre-push runs from the repository root. A relative script path avoids
+      # nested shell quotes that Lefthook misparses on Windows.
+      run: sh scripts/hook-just pre-push --from-stdin
