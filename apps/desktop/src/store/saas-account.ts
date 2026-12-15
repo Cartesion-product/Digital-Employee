@@ -1,6 +1,8 @@
 import { atom } from 'nanostores'
 
-import type { SaaSAccount, SaaSAccountBridge, SaaSWorkspace } from '../../electron/saas-account-types'
+import type {
+  SaaSAccount, SaaSAccountBridge, SaaSSpaceSelection, SaaSSpaceSnapshot, SaaSWorkspace
+} from '../../electron/saas-account-types'
 
 type AccountPhase = 'reading' | 'signed-out' | 'waiting' | 'signed-in' | 'reauthorize' | 'unavailable' | 'signing-out'
 type AccountNotice = 'cancelled' | 'failed' | 'offline' | 'local-only' | 'workspace-failed' | null
@@ -12,9 +14,97 @@ interface AccountState {
   workspace?: SaaSWorkspace
 }
 
+interface SpaceState {
+  snapshot: SaaSSpaceSnapshot | null
+  busy: boolean
+  error: 'offline' | 'last-admin' | 'operation-failed' | null
+}
+
 export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   const state = atom<AccountState>({ phase: 'reading', account: null, notice: null })
+  const spaceState = atom<SpaceState>({ snapshot: null, busy: false, error: null })
   let pending: Promise<void> | undefined
+  let spaceRevision = 0
+  let loadSpace: Promise<void> | undefined
+  let changeSpace: Promise<void> | undefined
+
+  const eligible = () => {
+    const current = state.get()
+    return current.phase === 'signed-in' && current.workspace === 'ready' ? current.account : null
+  }
+
+  async function runSpace(action: () => Promise<SaaSSpaceSnapshot>, write: boolean) {
+    const account = eligible()
+    if (!account) {
+      return
+    }
+    const revision = ++spaceRevision
+    spaceState.set({ ...spaceState.get(), busy: write, error: null })
+    try {
+      const snapshot = await action()
+      if (revision !== spaceRevision) {
+        return
+      }
+      if (snapshot.context.user_id === account.id &&
+          snapshot.context.personal_workspace_id === account.personal_workspace_id) {
+        spaceState.set({ snapshot, busy: false, error: null })
+      } else {
+        spaceState.set({ snapshot: null, busy: false, error: 'offline' })
+      }
+    } catch (error) {
+      if (revision === spaceRevision) {
+        spaceState.set({
+          snapshot: write ? spaceState.get().snapshot : null,
+          busy: false,
+          error: write
+            ? String(error).includes('last_tenant_admin') ? 'last-admin' : 'operation-failed'
+            : 'offline'
+        })
+      }
+    }
+  }
+
+  function readSpace() {
+    if (changeSpace) {
+      return changeSpace
+    }
+    if (!loadSpace) {
+      const operation = runSpace(bridge.space, false)
+      loadSpace = operation
+      void operation.finally(() => {
+        if (loadSpace === operation) {
+          loadSpace = undefined
+        }
+      })
+    }
+    return loadSpace
+  }
+
+  function writeSpace(action: () => Promise<SaaSSpaceSnapshot>) {
+    if (!changeSpace) {
+      const operation = runSpace(action, true)
+      changeSpace = operation
+      void operation.finally(() => {
+        if (changeSpace === operation) {
+          changeSpace = undefined
+        }
+      })
+    }
+    return changeSpace
+  }
+
+  state.listen((current, previous) => {
+    if (!eligible() || current.account?.id !== previous?.account?.id) {
+      spaceRevision++
+      loadSpace = undefined
+      changeSpace = undefined
+      spaceState.set({ snapshot: null, busy: false, error: null })
+    }
+    if (eligible() && (current.account?.id !== previous?.account?.id || previous?.workspace !== 'ready' ||
+        previous?.phase !== 'signed-in')) {
+      void readSpace()
+    }
+  })
 
   const reconcile = (phase: AccountPhase, notice: AccountNotice = null) => {
     state.set({ ...state.get(), phase, notice })
@@ -124,6 +214,10 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
 
   return {
     state, read, signIn, cancel, signOut, openWorkspace,
+    spaceState,
+    readSpace,
+    selectSpace: (selection: SaaSSpaceSelection) => writeSpace(() => bridge.selectSpace(selection)),
+    leaveEnterprise: () => writeSpace(bridge.leaveEnterprise),
     context: () => bridge.context(),
     openJoin: () => bridge.openJoin(),
     openEnterprise: () => bridge.openEnterprise()

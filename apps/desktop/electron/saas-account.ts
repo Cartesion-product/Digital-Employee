@@ -7,6 +7,7 @@ import { ipcMain, safeStorage, shell } from 'electron'
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
 import type { SaaSAccount, SaaSAccountContext, SaaSSession } from './saas-account-types'
+import { createSaaSSpaceController, createSaaSSpaceStorage } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
 interface Tokens {
@@ -15,8 +16,8 @@ interface Tokens {
 }
 
 class ResponseError extends Error {
-  constructor(readonly status: number) {
-    super('Hermes account service returned an error')
+  constructor(readonly status: number, code?: string) {
+    super(code || 'Hermes account service returned an error')
   }
 }
 
@@ -65,7 +66,9 @@ async function request<T>(route: string, init?: RequestInit): Promise<T> {
     throw new Error('saas_account_unavailable')
   }
   if (!response.ok) {
-    throw new ResponseError(response.status)
+    const body = (await response.json().catch(() => null)) as { error?: { code?: unknown } } | null
+    const code = body?.error?.code
+    throw new ResponseError(response.status, typeof code === 'string' && /^[a-z0-9_]+$/.test(code) ? code : undefined)
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
@@ -328,11 +331,31 @@ export function registerSaaSAccount(
       throw new Error('Sign in and open your workspace to view enterprise access')
     }
     const result = await request<SaaSAccountContext>('/api/v1/context', { headers: bearer(saved.tokens) })
-    if (signingOut || restarting || result.user_id !== snapshot.account.id ||
+    if (pending || signingOut || restarting || result.user_id !== snapshot.account.id ||
         result.personal_workspace_id !== snapshot.account.personal_workspace_id) {
       throw new Error('The account changed while loading enterprise access')
     }
     return result
+  }
+
+  const spaces = workspaceStorage
+    ? createSaaSSpaceController(createSaaSSpaceStorage(workspaceStorage.scope), context, async tenantId => {
+        const saved = readTokens()
+        if (!saved || pending || signingOut || restarting) {
+          throw new Error('The account changed before leaving the enterprise')
+        }
+        await request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/memberships/me/leave`, {
+          method: 'POST',
+          headers: bearer(saved.tokens)
+        })
+      })
+    : null
+
+  function spaceController() {
+    if (!spaces) {
+      throw new Error('Workspace selection is unavailable')
+    }
+    return spaces
   }
 
   async function openWorkspace(decision?: unknown) {
@@ -377,6 +400,9 @@ export function registerSaaSAccount(
     account: async () => (await session()).account,
     session,
     context,
+    space: () => spaceController().read(),
+    selectSpace: (selection: unknown) => spaceController().select(selection),
+    leaveEnterprise: () => spaceController().leaveEnterprise(),
     openJoin: async () => {
       assertSaaSWorkspaceAccess()
       await shell.openExternal(new URL('/join', origin()).toString())

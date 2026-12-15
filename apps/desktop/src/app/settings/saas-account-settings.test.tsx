@@ -14,6 +14,9 @@ function bridge() {
     account: vi.fn().mockResolvedValue(null),
     session: vi.fn().mockResolvedValue(signedOut),
     context: vi.fn(),
+    space: vi.fn(),
+    selectSpace: vi.fn(),
+    leaveEnterprise: vi.fn(),
     openJoin: vi.fn().mockResolvedValue(undefined),
     openEnterprise: vi.fn().mockResolvedValue(undefined),
     signIn: vi.fn().mockResolvedValue(account),
@@ -30,7 +33,7 @@ afterEach(() => {
 
 it('shows the signed-in account and enterprise departments in settings', async () => {
   const native = bridge()
-  native.context.mockResolvedValue({
+  const context = {
     user_id: account.id,
     personal_workspace_id: account.personal_workspace_id,
     platform_permissions: [],
@@ -44,7 +47,9 @@ it('shows the signed-in account and enterprise departments in settings', async (
       permissions: ['catalog.read', 'tenant.departments.manage'],
       billing_department_id: 'sales'
     }]
-  })
+  }
+  native.space.mockResolvedValue({ context, selection: { kind: 'personal' }, issue: null })
+  native.selectSpace.mockImplementation(async selection => ({ context, selection, issue: null }))
   vi.stubGlobal('hermesDesktop', { saasAccount: native })
   render(
     <SaaSAccountStartup>
@@ -56,7 +61,11 @@ it('shows the signed-in account and enterprise departments in settings', async (
   fireEvent.click(startup)
   expect(await screen.findByText(account.email)).toBeTruthy()
   expect(await screen.findByText('甲企业 · 企业管理员')).toBeTruthy()
-  expect(screen.getByText('销售部')).toBeTruthy()
+  expect(screen.getByRole('option', { name: '销售部' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '选择企业空间' }))
+  expect(await screen.findByText('已选择：甲企业')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '选择个人空间' }))
+  expect(await screen.findByText('已选择：个人空间')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '接受企业邀请' }))
   expect(native.openJoin).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: '企业管理' }))
@@ -133,4 +142,24 @@ it('applies a queued logout after an in-flight identity check', async () => {
   finishRead({ account, needsAuthorization: false })
   await Promise.all([reading, leaving])
   expect(controller.state.get()).toMatchObject({ account: null, phase: 'signed-out' })
+})
+
+
+it('ignores an older space read after choosing a different space', async () => {
+  const native = bridge()
+  const controller = createSaaSAccountStore(native)
+  const context = {
+    user_id: account.id, personal_workspace_id: account.personal_workspace_id, platform_permissions: [], memberships: []
+  }
+  let restore!: (value: unknown) => void
+  native.session.mockResolvedValue({ account, needsAuthorization: false, workspace: 'ready' })
+  native.space.mockReturnValueOnce(new Promise(resolve => { restore = resolve }))
+  await controller.read()
+  const older = controller.readSpace()
+  const selection = { kind: 'enterprise', tenant_id: 'company', membership_id: 'membership', department_id: 'sales' } as const
+  native.selectSpace.mockResolvedValue({ context, selection, issue: null })
+  await controller.selectSpace(selection)
+  restore({ context, selection: { kind: 'personal' }, issue: null })
+  await older
+  expect(controller.spaceState.get().snapshot?.selection).toEqual(selection)
 })

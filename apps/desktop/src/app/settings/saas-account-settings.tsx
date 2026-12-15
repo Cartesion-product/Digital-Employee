@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { saasAccountController } from '@/store/saas-account'
 
-import type { SaaSAccountContext } from '../../../electron/saas-account-types'
+import { SaaSSpaceSettings } from './saas-space-settings'
 
 const notices = {
   cancelled: '已取消登录。你可以重新发起授权。',
@@ -80,76 +80,9 @@ function AccountSettings({ controller }: { controller: Controller }) {
     <>
       <AccountControls controller={controller} />
       {phase === 'signed-in' && account && workspace === 'ready' && (
-        <AccountSpaces controller={controller} key={account.id} />
+        <SaaSSpaceSettings controller={controller} key={account.id} />
       )}
     </>
-  )
-}
-
-function AccountSpaces({ controller }: { controller: Controller }) {
-  const [context, setContext] = useState<SaaSAccountContext | 'unavailable' | null>(null)
-  const [joinError, setJoinError] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    let request = 0
-    const load = async () => {
-      const attempt = ++request
-      const result = await controller.context().catch(() => 'unavailable' as const)
-      if (!cancelled && attempt === request) {
-        setContext(result)
-      }
-    }
-    void load()
-    window.addEventListener('focus', load)
-    return () => {
-      cancelled = true
-      window.removeEventListener('focus', load)
-    }
-  }, [controller])
-
-  return (
-    <section aria-label="工作空间" className="mt-4 space-y-2">
-      <h3 className="text-sm font-semibold">工作空间</h3>
-      <p className="text-sm">个人空间</p>
-      {context === 'unavailable' ? (
-        <p className="text-sm text-muted-foreground" role="status">暂时无法读取企业空间。</p>
-      ) : (
-        context?.memberships.map(membership => (
-          <div key={membership.membership_id}>
-            <p className="text-sm">
-              {membership.tenant_name} · {membership.role === 'admin' ? '企业管理员' : '员工'}
-              {membership.status === 'suspended' && ' · 已停用'}
-            </p>
-            {membership.departments.length > 0 && (
-              <p className="text-sm text-muted-foreground">
-                {membership.departments.map(department => department.name).join('、')}
-              </p>
-            )}
-            {membership.permissions.includes('tenant.departments.manage') && (
-              <Button
-                onClick={() => {
-                  setJoinError(false)
-                  void controller.openEnterprise().catch(() => setJoinError(true))
-                }}
-                variant="outline"
-              >
-                企业管理
-              </Button>
-            )}
-          </div>
-        ))
-      )}
-      <Button
-        onClick={() => {
-          setJoinError(false)
-          void controller.openJoin().catch(() => setJoinError(true))
-        }}
-        variant="outline"
-      >
-        接受企业邀请
-      </Button>
-      {joinError && <p className="text-sm text-muted-foreground" role="status">无法打开企业页面，请重试。</p>}
-    </section>
   )
 }
 
@@ -163,7 +96,7 @@ function Startup({ controller, children }: { controller: Controller; children: R
   const [continueLocal, setContinueLocal] = useState(false)
   useEffect(() => {
     const refresh = () => {
-      void controller.read()
+      void controller.read().then(() => controller.readSpace())
     }
     refresh()
     window.addEventListener('focus', refresh)

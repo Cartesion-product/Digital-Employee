@@ -24,6 +24,18 @@ export interface SaaSAccountContext {
   memberships: SaaSMembership[]
 }
 
+export type SaaSSpaceSelection =
+  | { kind: 'personal' }
+  | { kind: 'enterprise'; tenant_id: string; membership_id: string; department_id: string }
+
+export type SaaSSpaceIssue = 'membership-ended' | 'enterprise-suspended' | 'department-changed' | 'left-enterprise'
+
+export interface SaaSSpaceSnapshot {
+  context: SaaSAccountContext
+  selection: SaaSSpaceSelection
+  issue: SaaSSpaceIssue | null
+}
+
 export interface SaaSSession {
   account: SaaSAccount | null
   needsAuthorization: boolean
@@ -36,6 +48,9 @@ export interface SaaSAccountBridge {
   account: () => Promise<SaaSAccount | null>
   session: () => Promise<SaaSSession>
   context: () => Promise<SaaSAccountContext>
+  space: () => Promise<SaaSSpaceSnapshot>
+  selectSpace: (selection: SaaSSpaceSelection) => Promise<SaaSSpaceSnapshot>
+  leaveEnterprise: () => Promise<SaaSSpaceSnapshot>
   openJoin: () => Promise<void>
   openEnterprise: () => Promise<void>
   signIn: () => Promise<SaaSAccount>
