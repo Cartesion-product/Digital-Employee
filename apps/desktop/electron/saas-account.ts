@@ -332,6 +332,9 @@ export function registerSaaSAccount(
         throw new Error('Workspace unavailable')
       }
       return bearer(active.tokens).Authorization
+    }, () => {
+      const selection = createSaaSSpaceStorage(workspaceStorage.scope).read()
+      return selection.kind === 'enterprise' ? selection.tenant_id : undefined
     })
   }
 

@@ -16,25 +16,27 @@ def _bridge():
     return path.parent, int(info["port"]), info["ticket"]
 
 
-def options(current=None):
+def options(current=None, *, task_key=None):
     bridge = _bridge()
     if not bridge:
         return None
     _, port, ticket = bridge
     client = HTTPConnection("127.0.0.1", port, timeout=20)
     try:
-        client.request("GET", "/models", headers={"Authorization": "Bearer " + ticket})
+        path = f"/{task_key}/models" if task_key else "/models"
+        client.request("GET", path, headers={"Authorization": "Bearer " + ticket})
         response = client.getresponse()
         if response.status != 200:
             raise RuntimeError("Zeroth AI model catalog unavailable")
-        catalog = json.loads(response.read(65536))
+        catalog = json.loads(response.read(2_000_000))
         models = catalog["models"]
     finally:
         client.close()
     return {
         "model": current if current in models else catalog["default"],
         "provider": "custom",
-        "providers": [{"slug": "custom", "name": "阿里云百炼", "models": models,
+        "providers": [{"slug": "custom", "name": "Zeroth AI", "models": models,
+                       "model_labels": catalog.get("labels", {}),
                        "is_current": True, "authenticated": True, "source": "saas"}],
     }
 
@@ -56,7 +58,7 @@ def runtime(session_id, model):
             break
     else:
         raise RuntimeError("Open a new Zeroth AI chat to bind a workspace task")
-    choices = options()
+    choices = options(task_key=key)
     if model not in choices["providers"][0]["models"]:
         model = choices["model"]
     if model not in choices["providers"][0]["models"]:

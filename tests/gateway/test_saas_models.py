@@ -18,7 +18,7 @@ def test_managed_model_requires_local_session_and_honors_explicit_pick(tmp_path,
     monkeypatch.setenv("HERMES_SAAS_MODEL_BRIDGE", str(file))
     monkeypatch.setattr("hermes_constants.profile_name_for_home", lambda _: "default")
     models = ["deepseek-v4.1-flash", "qwen-plus"]
-    monkeypatch.setattr(saas_models, "options", lambda: {"model": models[0], "providers": [{"models": models}]})
+    monkeypatch.setattr(saas_models, "options", lambda *, task_key: {"model": models[0], "providers": [{"models": models}]})
     with pytest.raises(RuntimeError, match="workspace task"):
         saas_models.runtime("chat", None)
     tasks = tmp_path / "saas-tasks"

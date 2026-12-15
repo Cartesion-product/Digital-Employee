@@ -10,13 +10,15 @@ from sqlalchemy.orm import Session
 from ..auth.schemas import Account
 from .models import Department, MemberDepartment, Membership, PlatformRole, Tenant
 
-PLATFORM_PERMISSIONS = ("platform.audit.read", "platform.tenants.manage", "platform.users.manage")
+PLATFORM_PERMISSIONS = ("platform.audit.read", "platform.models.manage", "platform.tenants.manage", "platform.users.manage")
 MEMBER_PERMISSIONS = ("catalog.read", "model.invoke")
 ADMIN_PERMISSIONS = (
     "tenant.audit.read",
     "tenant.departments.manage",
     "tenant.invitations.manage",
     "tenant.members.manage",
+    "tenant.models.manage",
+    "tenant.resources.manage",
 )
 
 

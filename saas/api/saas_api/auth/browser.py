@@ -102,7 +102,7 @@ def problem(exc: ApiError) -> HTMLResponse:
 
 
 async def posted(request: Request, *, repeated: str | None = None) -> dict:
-    max_fields = 25 if repeated else 5
+    max_fields = 205 if repeated == "codes" else 25 if repeated else 5
     async with request.form(max_fields=max_fields) as data:
         fields = data.multi_items()
         body = dict(data)

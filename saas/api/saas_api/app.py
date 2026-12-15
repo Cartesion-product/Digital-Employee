@@ -21,6 +21,8 @@ from .organizations.invitations import Invitations
 from .organizations.enterprise import enterprise_routes
 from .organizations.enterprise_members import member_routes
 from .organizations.join import invitation_routes
+from .organizations.model_access import access_routes
+from .organizations.model_portal import model_routes
 from .organizations.platform import PlatformTenants
 from .organizations.portal import portal_routes
 from .organizations.routes import organization_routes
@@ -46,6 +48,8 @@ def create_app() -> FastAPI:
     app.include_router(enterprise_routes(auth))
     app.include_router(member_routes(auth, invitations))
     app.include_router(task_routes(auth))
+    app.include_router(model_routes(auth))
+    app.include_router(access_routes(auth))
     app.include_router(inference_routes(auth))
 
     @app.get("/health/live")

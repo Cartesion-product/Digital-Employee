@@ -504,10 +504,12 @@ describe('the catalog owns model curation', () => {
     vi.stubGlobal('hermesDesktop', { ...window.hermesDesktop, saasAccount: { enabled: true } })
     try {
       getGlobalModelOptions.mockResolvedValue({
-        providers: [{ name: '阿里云百炼', slug: 'custom', models: ['deepseek-v4.1-flash'] }]
+        providers: [{ name: 'Zeroth AI', source: 'saas', slug: 'custom', models: ['deepseek-v4.1-flash'],
+          model_labels: { 'deepseek-v4.1-flash': '平台展示名称' } }, { name: 'Local', slug: 'local', models: ['private'] }]
       })
       renderMenu()
-      await screen.findByText('阿里云百炼')
+      await screen.findByText('平台展示名称')
+      expect(screen.queryByText('Local')).toBeNull()
       expect(screen.queryByText(/Add custom model/i)).toBeNull()
       expect(screen.queryByText(/Edit models/i)).toBeNull()
     } finally {

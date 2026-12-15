@@ -74,6 +74,10 @@ form:is([action$="/leave"],[action$="/revoke"],[action$="/transfer"]) button { c
 .leave-panel, main > .panel { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
 main > .panel > * { margin: 0 }
 main > .panel form { margin-left: auto; min-width: 160px }
+.inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.inline-actions button { min-height: 30px; padding: 4px 10px; font-size: 13px; color: var(--accent); background: var(--tint) }
+.inline-actions form:has([value="disable"]) button { color: var(--bad); background: var(--bad-bg) }
+.row { flex-wrap: wrap }
 .next { display: block; text-align: right; margin-top: 16px }
 @media (max-width: 1220px) {
   body { grid-template-columns: 192px minmax(0,1fr) }

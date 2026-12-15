@@ -3,6 +3,13 @@ import type { ModelCapabilities, ModelOptionProvider, ModelOptionsResult } from 
 import { getGlobalModelOptions, type HermesGateway } from '@/hermes'
 import { queryClient } from '@/lib/query-client'
 
+export function managedModelLabel(provider: ModelOptionProvider | undefined, id: string): string | undefined {
+  const labels = provider?.model_labels
+  if (provider?.source !== 'saas' || !labels || typeof labels !== 'object') {return undefined}
+  const value = (labels as Record<string, unknown>)[id]
+  return typeof value === 'string' ? value : undefined
+}
+
 type CatalogProviderIdentity = Partial<Pick<ModelOptionProvider, 'aliases' | 'name'>> &
   Pick<ModelOptionProvider, 'slug'>
 
@@ -247,7 +254,7 @@ export async function requestModelOptions({
       gatewayError = error
     }
 
-    if (gatewayOptions && (pickerUsage || hasSelectableModels(gatewayOptions))) {
+    if (gatewayOptions && (pickerUsage || gatewayOptions.providers?.some(p => p.source === 'saas') || hasSelectableModels(gatewayOptions))) {
       return gatewayOptions
     }
 

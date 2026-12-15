@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -20,7 +21,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..models import Base
 
 
-class Tenant(Base):
+class ModelPolicy:
+    model_codes: Mapped[list[str] | None] = mapped_column(ARRAY(String(100)))
+    model_revision: Mapped[int] = mapped_column(server_default="0")
+
+
+class Tenant(ModelPolicy, Base):
     __tablename__ = "tenants"
     __table_args__ = (CheckConstraint("status IN ('active', 'suspended')", name="ck_tenants_status"),)
 
@@ -39,7 +45,7 @@ class PlatformRole(Base):
     role: Mapped[str] = mapped_column(String(16), primary_key=True)
 
 
-class Membership(Base):
+class Membership(ModelPolicy, Base):
     __tablename__ = "memberships"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_memberships_tenant_id"),

@@ -19,14 +19,13 @@ def test_catalog_and_bound_stream(auth_client, monkeypatch):
 
     def send(payload=None):
         calls.append(payload)
-        if payload is None:
-            return BytesIO(b'{"data":[{"id":"unknown"},{"id":"qwen-plus"},{"id":"deepseek-v4.1-flash"}]}')
         return Stream(b"data: ok\n\ndata: [DONE]\n\n")
 
     monkeypatch.setattr(inference, "upstream", send)
     result = client.get("/api/v1/models", headers=headers)
     assert result.json() == {
-        "default": "deepseek-v4.1-flash", "models": ["deepseek-v4.1-flash", "qwen-plus"]
+        "default": "deepseek-v4.1-flash", "models": ["deepseek-v4.1-flash", "qwen-flash", "qwen-plus"],
+        "labels": {"deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "qwen-flash": "Qwen Flash", "qwen-plus": "Qwen Plus"}
     }
     assert result.headers["cache-control"] == "no-store"
     task = client.post("/api/v1/tasks", headers=headers, json={
@@ -39,7 +38,7 @@ def test_catalog_and_bound_stream(auth_client, monkeypatch):
     client.post("/auth/register", json=credentials("other@example.com"))
     other = client.post("/auth/login", json=credentials("other@example.com")).json()
     assert client.post(url, headers=bearer(other["access_token"]), json=body).status_code == 404
-    assert calls == [None]
+    assert calls == []
     response = client.post(url, headers=headers, json={**body, "base_url": "ignored", "api_key": "ignored"})
     assert response.status_code == 200
     assert response.content.endswith(b"data: [DONE]\n\n")

@@ -51,6 +51,7 @@ import { isSubmitEnter } from '@/lib/ime'
 import {
   catalogProviderMatches,
   compareCatalogProviders,
+  managedModelLabel,
   modelOptionsQueryKey,
   requestModelOptions
 } from '@/lib/model-options'
@@ -372,7 +373,7 @@ export function ModelCatalogMenu({
     // gateway owns the model catalog, including virtual providers the local
     // REST fallback can't know about (#53817).
     queryFn: (): Promise<ModelOptionsResult> => requestModelOptions({ gateway, profile, request, sessionId }),
-    refetchOnMount: query => nousRefetchOnMount(query.state.data),
+    refetchOnMount: query => productSaaSAccountEnabled() ? 'always' : nousRefetchOnMount(query.state.data),
     refetchInterval: query => nousPricingPoll(query.state.data, query.state.dataUpdateCount)
   })
 
@@ -411,7 +412,8 @@ export function ModelCatalogMenu({
 
   // MoA presets arrive as the virtual `moa` provider row and list like any other provider.
   const pickerProviders = usePickerProviders({
-    customModels: managed ? [] : customModels, includeMoa: !managed && includeMoa, localModelsShown, providers
+    customModels: managed ? [] : customModels, includeMoa: !managed && includeMoa, localModelsShown,
+    providers: managed ? providers?.filter(p => p.source === 'saas') : providers
   })
   const { changeFilterState, filterState, pickerCopy, pickerOpenId, searchRef, trackSelection } = useModelPickerFilterState(portal, search, pickerProviders.length, Boolean(providers))
 
@@ -1054,7 +1056,9 @@ function ModelFamilyRow({
       : null
 
   const isCurrent = activeId !== null
-  const { name, tag } = modelDisplayParts(family.id)
+  const parts = modelDisplayParts(family.id)
+  const name = managedModelLabel(provider, family.id) ?? parts.name
+  const tag = provider.source === 'saas' ? null : parts.tag
   const decoration = useModelMenuRowDecoration({ label: name, model: family.id, provider: provider.slug })
   const caps = provider.capabilities?.[family.id]
   const limit = familyLimit(provider, family, isCurrent)

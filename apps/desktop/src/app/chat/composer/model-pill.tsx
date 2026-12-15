@@ -15,7 +15,7 @@ import { HOVERABLE_TIP_DELAY_MS, Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { contextBudgetLabel, contextPickBase } from '@/lib/context-variant'
 import { ChevronDown } from '@/lib/icons'
-import { requestModelOptions } from '@/lib/model-options'
+import { managedModelLabel, requestModelOptions } from '@/lib/model-options'
 import { formatModelPillLabel, providerDisplayName } from '@/lib/model-status-label'
 import { queryClient } from '@/lib/query-client'
 import { productSaaSAccountEnabled } from '@/lib/saas-brand'
@@ -41,14 +41,14 @@ const UNKNOWN_TIER = atom('')
 
 // A blank draft has no session.info yet. Display the server selection without
 // persisting a manual pick or overwriting a live session that arrived meanwhile.
-function useManagedDefaultModel(empty: boolean) {
+function useManagedDefaultModel(selected: string) {
   const space = useStore($saasProfileScope)
   const gateway = useStore($gateway)
   const connected = useStore($gatewayState) === 'open'
-  const [catalog, setCatalog] = useState<{ space: typeof space; model: string } | null>(null)
+  const [catalog, setCatalog] = useState<{ space: typeof space; model: string; label?: string; selected: string } | null>(null)
 
   useEffect(() => {
-    if (!empty || !gateway || !connected || !productSaaSAccountEnabled()) {return}
+    if (!gateway || !connected || !productSaaSAccountEnabled()) {return}
     let active = true
     void queryClient.fetchQuery({
       queryKey: ['model-options', 'saas-default', space],
@@ -56,14 +56,15 @@ function useManagedDefaultModel(empty: boolean) {
       staleTime: 60_000
     }).then(options => {
       if (active && options.providers.some(row => row.source === 'saas')) {
-        setCatalog({ space, model: options.model ?? '' })
+        const model = options.model ?? ''
+        setCatalog({ space, model, selected, label: managedModelLabel(options.providers.find(row => row.source === 'saas'), selected || model) })
       }
     }).catch(() => undefined)
 
     return () => { active = false }
-  }, [connected, empty, gateway, space])
+  }, [connected, selected, gateway, space])
 
-  return catalog && catalog.space === space ? catalog.model : ''
+  return catalog && catalog.space === space && catalog.selected === selected ? catalog : undefined
 }
 
 const PILL = cn(
@@ -98,8 +99,8 @@ export function ModelPill({
   const viewModel = useStore(view.$model)
   const viewProvider = useStore(view.$provider)
   const selected = model.model || viewModel
-  const defaultModel = useManagedDefaultModel(!selected && view.kind === 'primary')
-  const currentModel = selected || defaultModel
+  const managed = useManagedDefaultModel(selected || '')
+  const currentModel = selected || managed?.model || ''
   const currentProvider = model.provider || viewProvider
   const fastMode = useStore(view.$fast)
   const serviceTier = useStore(view.$serviceTier ?? UNKNOWN_TIER)
@@ -193,7 +194,7 @@ export function ModelPill({
       currentModel={currentModel}
       fastMode={fastMode}
       model={model}
-      pillLabel={pillLabel}
+      pillLabel={managed?.label ?? pillLabel}
       pinnedLabel={copy.modelPinned}
       pinnedOverride={pinnedOverride}
       runtimeId={runtimeId}

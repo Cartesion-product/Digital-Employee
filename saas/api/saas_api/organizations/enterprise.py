@@ -22,6 +22,8 @@ from .departments import (
 from .console import badge, empty, icon, metrics, shell
 
 ENTERPRISE_ERRORS = {
+    "policy_changed": "权限已变更，请刷新后重新设置。",
+    "model_denied": "只能分配上级范围内已上架的模型。",
     "department_cycle": "该调整会形成循环层级，请选择其他上级部门。",
     "department_in_use": "请先迁移现有成员或子部门，并撤回该部门的待处理邀请。",
     "department_name_exists": "同一上级部门下已有此名称。",

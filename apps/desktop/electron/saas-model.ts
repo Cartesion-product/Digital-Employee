@@ -23,7 +23,7 @@ function fail(response: ServerResponse, status: number) {
 
 // The gateway gets a loopback-only capability. Neither account nor provider
 // credentials are handed to a profile, the renderer, or an agent tool.
-export function startModelBridge(scope: string, origin: string, authorize: () => Promise<string>) {
+export function startModelBridge(scope: string, origin: string, authorize: () => Promise<string>, tenant: () => string | undefined) {
   const ticket = randomBytes(32).toString('hex')
   const file = path.join(scope, 'saas-model.json')
   const server = createServer(async (request, response) => {
@@ -36,24 +36,29 @@ export function startModelBridge(scope: string, origin: string, authorize: () =>
       let route: string
       let body: Buffer | undefined
       if (request.method === 'GET' && request.url === '/models') {
-        route = '/api/v1/models'
+        const id = tenant()
+        route = id ? '/api/v1/models?tenant_id=' + encodeURIComponent(id) : '/api/v1/models'
       } else {
-        const match = /^\/([a-f0-9]{64})\/chat\/completions$/.exec(request.url ?? '')
-        if (request.method !== 'POST' || !match) {return fail(response, 404)}
+        const match = /^\/([a-f0-9]{64})\/(models|chat\/completions)$/.exec(request.url ?? '')
+        if (!match || request.method !== (match[2] === 'models' ? 'GET' : 'POST')) {return fail(response, 404)}
         const record = JSON.parse(readFileSync(path.join(scope, 'saas-tasks', match[1] + '.json'), 'utf8')) as SaaSSessionTask
         if (!/^[a-f0-9-]{36}$/i.test(record.taskId) ||
             taskKey(record.connectionId, record.profile, record.sessionId) !== match[1]) {
           return fail(response, 403)
         }
-        route = '/api/v1/tasks/' + record.taskId + '/chat/completions'
-        const parts: Buffer[] = []
-        let bytes = 0
-        for await (const part of request) {
-          bytes += part.length
-          if (bytes > 16 * 1024 * 1024) {return fail(response, 413)}
-          parts.push(part)
+        if (match[2] === 'models') {
+          route = '/api/v1/models?task_id=' + record.taskId
+        } else {
+          route = '/api/v1/tasks/' + record.taskId + '/chat/completions'
+          const parts: Buffer[] = []
+          let bytes = 0
+          for await (const part of request) {
+            bytes += part.length
+            if (bytes > 16 * 1024 * 1024) {return fail(response, 413)}
+            parts.push(part)
+          }
+          body = Buffer.concat(parts)
         }
-        body = Buffer.concat(parts)
       }
       const authorization = await authorize()
       const result = await fetch(origin + route, {
