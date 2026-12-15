@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   saasAccount: {
     enabled: ipcRenderer.sendSync('hermes:saas-account:enabled') === true,
     session: () => ipcRenderer.invoke('hermes:saas-account:session'),
+    context: () => ipcRenderer.invoke('hermes:saas-account:context'),
     account: () => ipcRenderer.invoke('hermes:saas-account:account'),
     signIn: () => ipcRenderer.invoke('hermes:saas-account:signIn'),
     cancel: () => ipcRenderer.invoke('hermes:saas-account:cancel'),

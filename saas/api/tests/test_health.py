@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL
@@ -26,6 +27,7 @@ def assert_not_ready(client: TestClient) -> None:
 
 def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
     config = Config(str(API_DIR / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
     engine = database_engine(empty_database)
     with TestClient(create_app()) as client:
         assert inspect(engine).get_table_names() == []
@@ -46,7 +48,7 @@ def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
         command.upgrade(config, "head")
         command.check(config)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0003_browser_auth"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == head
             assert connection.scalar(text("SELECT id FROM users")) == user_id
 
         response = client.get("/health/ready")
@@ -57,7 +59,7 @@ def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
             connection.execute(text("UPDATE alembic_version SET version_num = '0001_user_ids'"))
         assert_not_ready(client)
         with engine.begin() as connection:
-            connection.execute(text("UPDATE alembic_version SET version_num = '0003_browser_auth'"))
+            connection.execute(text("UPDATE alembic_version SET version_num = :head"), {"head": head})
         assert client.get("/health/ready").status_code == 200
 
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
+from ..organizations.context import read_context
 from .desktop import DesktopFlow, validate_request
 from .limits import allow_attempt
 from .recovery import Recovery, RecoveryMail
@@ -154,7 +155,19 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             account = auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
         except ApiError:
             return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
-        return show(request, "你的账号", "/account/logout", f"<p>{escape(account.email)}</p>", "退出登录")
+        with auth.sessions() as db:
+            context = read_context(db, account)
+        enterprise = ""
+        for membership in context.memberships:
+            departments = "、".join(escape(dept.name) for dept in membership.departments)
+            role = "企业管理员" if membership.role == "admin" else "员工"
+            status = " · 已停用" if membership.status == "suspended" else ""
+            enterprise += (
+                f"<p>{escape(membership.tenant_name)} · {role}{status}</p>"
+                + (f"<p>部门：{departments}</p>" if departments else "")
+            )
+        scopes = f"<p>{escape(account.email)}</p><p>个人空间</p>{enterprise}"
+        return show(request, "你的账号", "/account/logout", scopes, "退出登录")
 
     @router.get("/account/login")
     def login_page(request: Request):

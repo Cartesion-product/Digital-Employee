@@ -6,7 +6,7 @@ import { ipcMain, safeStorage, shell } from 'electron'
 
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
-import type { SaaSAccount, SaaSSession } from './saas-account-types'
+import type { SaaSAccount, SaaSAccountContext, SaaSSession } from './saas-account-types'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
 interface Tokens {
@@ -321,6 +321,20 @@ export function registerSaaSAccount(
     restart()
   }
 
+  async function context(): Promise<SaaSAccountContext> {
+    const snapshot = await session()
+    const saved = readTokens()
+    if (!snapshot.account || snapshot.offline || snapshot.workspace !== 'ready' || !saved || signingOut || restarting) {
+      throw new Error('Sign in and open your workspace to view enterprise access')
+    }
+    const result = await request<SaaSAccountContext>('/api/v1/context', { headers: bearer(saved.tokens) })
+    if (signingOut || restarting || result.user_id !== snapshot.account.id ||
+        result.personal_workspace_id !== snapshot.account.personal_workspace_id) {
+      throw new Error('The account changed while loading enterprise access')
+    }
+    return result
+  }
+
   async function openWorkspace(decision?: unknown) {
     if (!workspace || pending || signingOut) {
       throw new Error('The workspace cannot be changed now')
@@ -362,6 +376,7 @@ export function registerSaaSAccount(
   const actions = {
     account: async () => (await session()).account,
     session,
+    context,
     openWorkspace,
     signIn,
     cancel: () => pending?.abort(),

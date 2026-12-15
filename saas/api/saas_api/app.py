@@ -15,6 +15,7 @@ from .auth.service import AuthService
 from .auth.routes import auth_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
+from .organizations.routes import organization_routes
 
 
 def create_app() -> FastAPI:
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
     desktop = DesktopFlow(auth)
     app.include_router(auth_routes(auth, desktop))
     app.include_router(browser_routes(auth, desktop))
+    app.include_router(organization_routes(auth))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:

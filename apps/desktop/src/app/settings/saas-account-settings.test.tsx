@@ -13,6 +13,7 @@ function bridge() {
     enabled: true,
     account: vi.fn().mockResolvedValue(null),
     session: vi.fn().mockResolvedValue(signedOut),
+    context: vi.fn(),
     signIn: vi.fn().mockResolvedValue(account),
     signOut: vi.fn().mockResolvedValue({ revoked: true }),
     cancel: vi.fn().mockResolvedValue(undefined),
@@ -25,8 +26,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('uses the same account state at startup and in settings', async () => {
+it('shows the signed-in account and enterprise departments in settings', async () => {
   const native = bridge()
+  native.context.mockResolvedValue({
+    user_id: account.id,
+    personal_workspace_id: account.personal_workspace_id,
+    platform_permissions: [],
+    memberships: [{
+      membership_id: 'member',
+      tenant_id: 'tenant',
+      tenant_name: '甲企业',
+      status: 'active',
+      role: 'employee',
+      departments: [{ id: 'sales', name: '销售部' }],
+      permissions: ['catalog.read'],
+      billing_department_id: 'sales'
+    }]
+  })
   vi.stubGlobal('hermesDesktop', { saasAccount: native })
   render(
     <SaaSAccountStartup>
@@ -34,14 +50,17 @@ it('uses the same account state at startup and in settings', async () => {
     </SaaSAccountStartup>
   )
   const startup = await screen.findByRole('button', { name: '在浏览器中登录' })
-  native.session.mockResolvedValue({ account, needsAuthorization: false })
+  native.session.mockResolvedValue({ account, needsAuthorization: false, workspace: 'ready' })
   fireEvent.click(startup)
   expect(await screen.findByText(account.email)).toBeTruthy()
+  expect(await screen.findByText('甲企业 · 员工')).toBeTruthy()
+  expect(screen.getByText('销售部')).toBeTruthy()
   expect(native.signIn).toHaveBeenCalledTimes(1)
 
   const settings = screen.getByRole('region', { name: '数字员工账号' })
   fireEvent.click(within(settings).getByRole('button', { name: '退出数字员工账号' }))
   expect(await screen.findByRole('button', { name: '在浏览器中登录' })).toBeTruthy()
+  expect(screen.queryByText('甲企业 · 员工')).toBeNull()
   expect(native.signOut).toHaveBeenCalledTimes(1)
 })
 

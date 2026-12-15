@@ -5,6 +5,7 @@ from alembic import context
 from saas_api.auth import browser_models  # Register tables for autogenerate.
 from saas_api.database import database_engine, database_url
 from saas_api.models import Base
+from saas_api.organizations import models as organization_models
 
 
 def run_migrations() -> None:

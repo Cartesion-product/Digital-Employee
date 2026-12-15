@@ -122,7 +122,7 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
     })
   }
 
-  return { state, read, signIn, cancel, signOut, openWorkspace }
+  return { state, read, signIn, cancel, signOut, openWorkspace, context: () => bridge.context() }
 }
 
 let controller: ReturnType<typeof createSaaSAccountStore> | undefined
