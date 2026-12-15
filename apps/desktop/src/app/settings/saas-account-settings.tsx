@@ -54,8 +54,15 @@ export function SaaSAccountSettings() {
         await bridge.signOut()
         setAccount(null)
       }
-    } catch {
-      setError(action === 'login' ? '登录未完成。请返回浏览器检查授权，或重新登录。' : '退出失败，请重试。')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('saas_account_cancelled')) {
+        setError('已取消登录。你可以重新发起授权。')
+      } else if (message.includes('saas_account_unavailable')) {
+        setError('账号服务暂不可用，请检查网络或服务地址后重试。')
+      } else {
+        setError(action === 'login' ? '登录未完成。请返回浏览器检查授权，或重新登录。' : '退出失败，请重试。')
+      }
     } finally {
       setBusy(null)
     }

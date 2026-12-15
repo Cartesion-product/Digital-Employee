@@ -108,7 +108,7 @@ def test_cancelled_flow_cannot_authorize(browser):
 def test_password_reset_expiry_replay_and_revocation(browser, empty_database, monkeypatch):
     register(browser)
     delivered = []
-    monkeypatch.setattr(RecoveryMail, "send", lambda _, recipient, token: delivered.append((recipient, token)))
+    monkeypatch.setattr(RecoveryMail, "send", lambda _, recipient, token, **_options: delivered.append((recipient, token)))
     assert post(browser, "/account/login", email=EMAIL, password=PASSWORD).status_code == 303
     post(browser, "/account/recover", email="unknown@example.com")
     assert not delivered
@@ -126,3 +126,57 @@ def test_password_reset_expiry_replay_and_revocation(browser, empty_database, mo
     assert browser.get("/account").status_code == 303
     assert post(browser, "/account/login", email=EMAIL, password=PASSWORD).status_code == 401
     assert post(browser, "/account/login", email=EMAIL, password="A new long password").status_code == 303
+
+
+def test_desktop_form_retries_validation_and_credentials_inside_same_flow(browser):
+    register(browser)
+    route = action(start_flow(browser))
+
+    invalid = post(browser, route, email='wrong"<address', password="never echo this secret")
+    assert invalid.status_code == 422
+    assert f'action="{route}"' in invalid.text
+    assert f'action="{route}/cancel"' in invalid.text
+    assert "wrong&quot;&lt;address" in invalid.text
+    assert "never echo this secret" not in invalid.text
+    assert 'href="/account/login"' not in invalid.text
+
+    wrong = post(browser, route, email=EMAIL, password="incorrect password")
+    assert wrong.status_code == 401
+    assert f'action="{route}"' in wrong.text
+    assert "incorrect password" not in wrong.text
+    authorized = callback(post(browser, route, email=EMAIL, password=PASSWORD))
+    assert authorized["state"] == [STATE]
+    assert exchange(browser, authorized["code"][0]).status_code == 200
+
+
+def test_authorization_error_can_cancel_or_restart_after_expiry(browser, empty_database):
+    route = action(start_flow(browser))
+    failed = post(browser, route, email="bad", password=PASSWORD)
+    assert f'action="{route}/cancel"' in failed.text
+    assert callback(post(browser, route + "/cancel")) == {"error": ["access_denied"], "state": [STATE]}
+    finished = post(browser, route, email=EMAIL, password=PASSWORD)
+    assert finished.status_code == 400
+    assert "在桌面客户端重新发起" in finished.text
+    assert f'action="{route}"' not in finished.text
+
+    route = action(start_flow(browser))
+    with database_engine(empty_database).begin() as db:
+        db.execute(text("UPDATE desktop_authorizations SET expires_at = now() - interval '1 minute'"))
+    expired = browser.get(route)
+    assert expired.status_code == 400
+    assert "在桌面客户端重新发起" in expired.text
+    assert 'href="/account/login"' not in expired.text
+
+
+def test_registration_from_authorization_returns_to_the_original_flow(browser):
+    route = action(start_flow(browser))
+    registration = browser.get("/account/register", params={"desktop_flow": route.rsplit("/", 1)[-1]})
+    assert registration.status_code == 200
+    response = post(browser, "/account/register", email=EMAIL, password=PASSWORD,
+                    desktop_flow=route.rsplit("/", 1)[-1])
+    assert response.status_code == 200
+    assert f'href="{route}"' in response.text
+    resumed = browser.get(route)
+    assert action(resumed) == route
+    authorized = callback(post(browser, route, email=EMAIL, password=PASSWORD))
+    assert exchange(browser, authorized["code"][0]).status_code == 200

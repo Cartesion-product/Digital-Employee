@@ -20,6 +20,12 @@ from .service import AuthService
 
 BROWSER_COOKIE = "hermes_browser"
 SESSION_COOKIE = "hermes_web"
+DESKTOP_FORM_ERRORS = {
+    "invalid_request": "请输入有效的邮箱地址和密码。",
+    "invalid_credentials": "邮箱或密码错误，请重试。",
+    "rate_limited": "尝试次数过多，请稍后重试。你也可以取消授权。",
+    "invalid_browser_request": "表单已失效，请重新提交或取消授权。",
+}
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -95,6 +101,45 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
         browser_cookie(response, request, csrf)
         return response
 
+    def desktop_return(request: Request, value: str | None) -> str:
+        if not value:
+            return ""
+        try:
+            flow = UUID(value)
+        except ValueError:
+            return ""
+        if desktop.can_resume(flow, request.cookies.get(BROWSER_COOKIE, "")):
+            return f"/oauth/authorize/{flow}"
+        return ""
+
+    def return_link(route: str, desktop_flow: str | None = None) -> str:
+        if route:
+            return f'<p><a href="{route}">返回原桌面授权页继续</a></p>'
+        if desktop_flow:
+            return "<p>请返回原桌面授权页。如果授权已结束，请在桌面客户端重新发起登录。</p>"
+        return ""
+
+    def flow_field(route: str) -> str:
+        return field("desktop_flow", "", "hidden", route.rsplit("/", 1)[-1]) if route else ""
+
+    def ended() -> HTMLResponse:
+        return page("桌面授权已结束", "<p>此授权已过期、已完成或无法继续。请在桌面客户端重新发起登录。</p>", 400)
+
+    def authorize_form(flow: UUID, csrf: str, *, email_value: str = "", error: ApiError | None = None) -> HTMLResponse:
+        action = f"/oauth/authorize/{flow}"
+        notice = f'<p role="alert">{DESKTOP_FORM_ERRORS[error.code]}</p>' if error else ""
+        inputs = field("email", "邮箱", "email", email_value[:320], "email") + password
+        response = page(
+            "授权桌面客户端",
+            notice + form(action, csrf, inputs, "登录并授权") + form(action + "/cancel", csrf, "", "取消")
+            + f'<nav><a href="/account/register?desktop_flow={flow}" target="_blank" rel="noopener">创建账号</a>'
+            + f'<a href="/account/recover?desktop_flow={flow}" target="_blank" rel="noopener">忘记密码</a></nav>',
+            error.status if error else 200,
+        )
+        if error:
+            response.headers.update(error.headers or {})
+        return response
+
     email = field("email", "邮箱", "email", autocomplete="email")
     password = field("password", "密码", "password", autocomplete="current-password")
     new_password = field("password", "新密码（至少 12 个字符）", "password", autocomplete="new-password")
@@ -117,18 +162,22 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                     '<nav><a href="/account/register">注册</a><a href="/account/recover">忘记密码</a></nav>')
 
     @router.get("/account/register")
-    def register_page(request: Request):
-        return show(request, "注册", "/account/register", email + new_password, "创建账号",
-                    '<nav><a href="/account/login">已有账号</a></nav>')
+    def register_page(request: Request, desktop_flow: str | None = None):
+        route = desktop_return(request, desktop_flow)
+        links = return_link(route) or '<nav><a href="/account/login">已有账号</a></nav>'
+        return show(request, "注册", "/account/register", email + new_password + flow_field(route), "创建账号", links)
 
     @router.get("/account/recover")
-    def recovery_page(request: Request):
-        return show(request, "找回密码", "/account/recover", email, "发送重置链接")
+    def recovery_page(request: Request, desktop_flow: str | None = None):
+        route = desktop_return(request, desktop_flow)
+        return show(request, "找回密码", "/account/recover", email + flow_field(route), "发送重置链接", return_link(route))
 
     @router.get("/account/reset")
-    def reset_page(request: Request, token: str):
+    def reset_page(request: Request, token: str, desktop_flow: str | None = None):
         parsed(ResetRequest, {"token": token, "password": "placeholder password"})
-        return show(request, "重置密码", "/account/reset", field("token", "", "hidden", token) + new_password, "更新密码")
+        route = desktop_return(request, desktop_flow)
+        return show(request, "重置密码", "/account/reset", field("token", "", "hidden", token)
+                    + new_password + flow_field(route), "更新密码", return_link(route))
 
     @router.get("/oauth/authorize")
     def authorize(request: Request, client_id: str, redirect_uri: str, state: str,
@@ -137,15 +186,18 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
         allow_attempt(auth.sessions, (f"authorize:ip:{client_ip(request)}", 30))
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
         flow = desktop.begin(redirect_uri, state, code_challenge, csrf)
-        action = f"/oauth/authorize/{flow}"
-        response = page("授权桌面客户端", form(action, csrf, email + password, "登录并授权")
-                        + form(action + "/cancel", csrf, "", "取消")
-                        + '<nav><a href="/account/register" target="_blank" rel="noopener">创建账号</a>'
-                        '<a href="/account/recover" target="_blank" rel="noopener">忘记密码</a></nav>')
+        response = authorize_form(flow, csrf)
         browser_cookie(response, request, csrf)
         return response
 
+    @router.get("/oauth/authorize/{flow}")
+    def resume(request: Request, flow: UUID):
+        csrf = request.cookies.get(BROWSER_COOKIE, "")
+        return authorize_form(flow, csrf) if desktop.can_resume(flow, csrf) else ended()
+
     def submit(request: Request, operation: str, values: dict[str, str]):
+        desktop_flow = values.get("desktop_flow")
+        route = desktop_return(request, desktop_flow)
         try:
             if operation == "login":
                 credentials = parsed(Credentials, values)
@@ -158,6 +210,8 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             if operation == "register":
                 allow_attempt(auth.sessions, (f"register:ip:{client_ip(request)}", 15))
                 auth.register(parsed(Registration, values))
+                if desktop_flow:
+                    return page("账号已创建", return_link(route, desktop_flow))
                 return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
             if operation == "logout":
                 token = request.cookies.get(SESSION_COOKIE, "")
@@ -169,13 +223,16 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 email_address = parsed(RecoveryRequest, values).email
                 allow_attempt(auth.sessions, (f"recovery:ip:{client_ip(request)}", 12),
                               (f"recovery:account:{email_address}", 3))
-                recovery.request_reset(email_address)
-                return page("请查收邮件", "<p>如果这个邮箱已注册，我们会发送密码重置链接。</p>")
+                if route:
+                    recovery.request_reset(email_address, desktop_flow=UUID(route.rsplit("/", 1)[-1]))
+                else:
+                    recovery.request_reset(email_address)
+                return page("请查收邮件", "<p>如果这个邮箱已注册，我们会发送密码重置链接。</p>" + return_link(route, desktop_flow))
             if operation == "reset":
                 allow_attempt(auth.sessions, (f"reset:ip:{client_ip(request)}", 15))
                 reset = parsed(ResetRequest, values)
                 recovery.apply_reset(reset.token, reset.password)
-                return page("密码已更新", '<a href="/account/login">使用新密码登录</a>')
+                return page("密码已更新", return_link(route, desktop_flow) or '<a href="/account/login">使用新密码登录</a>')
             raise ApiError(404, "not_found", "页面不存在")
         except ApiError as exc:
             return problem(exc)
@@ -199,11 +256,18 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
     @router.post("/oauth/authorize/{flow}")
     @router.post("/oauth/authorize/{flow}/cancel", name="cancel_desktop_authorization")
     async def complete_authorize(request: Request, flow: UUID):
+        values = {}
+        csrf = request.cookies.get(BROWSER_COOKIE, "")
+        if not await run_in_threadpool(desktop.can_resume, flow, csrf):
+            return ended()
         try:
-            return await run_in_threadpool(
-                deliver, request, flow, await posted(request), request.url.path.endswith("/cancel")
-            )
+            values = await posted(request)
+            return await run_in_threadpool(deliver, request, flow, values, request.url.path.endswith("/cancel"))
         except ApiError as exc:
-            return problem(exc)
+            if exc.code in DESKTOP_FORM_ERRORS and await run_in_threadpool(desktop.can_resume, flow, csrf):
+                return authorize_form(flow, csrf, email_value=values.get("email", ""), error=exc)
+            if exc.code == "invalid_authorization" or exc.code in DESKTOP_FORM_ERRORS:
+                return ended()
+            raise
 
     return router

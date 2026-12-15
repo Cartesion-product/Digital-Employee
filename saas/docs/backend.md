@@ -1,0 +1,124 @@
+# SaaS 后端专项设计
+
+[总任务书](../../HERMES-SAAS-DEV.md) · [管理端页面](web-admin.md) · [桌面接入](desktop.md) · [现有服务运行说明](../api/README.md)
+
+基线为 `tenant-dev@0c941294`。第 1 节列出现有实现。后续章节是 M04 至 M24 的开发设计，待实现的接口以 `/api/v1` 为建议前缀。实际状态由总任务书第 2 节维护。
+
+## 1. 可继续使用的 M01 至 M03
+
+- 服务目录 `saas/api/` 独立管理 Python 3.14、uv 依赖、FastAPI、SQLAlchemy、Alembic 和 PostgreSQL 17。开发库、测试库分别使用 55432 和 55433 端口。本机 API 默认地址为 `http://127.0.0.1:8010`。
+- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。当前迁移头是 `0003_browser_auth`。
+- 已有 [用户与认证模型](../api/saas_api/models.py) 和 [浏览器相关模型](../api/saas_api/auth/browser_models.py)。`users.id` 是稳定用户标识，邮箱归 `password_identities`，`personal_workspaces.user_id` 唯一。保留个人空间主键和现有会话关系，新增表通过增量迁移引入。
+- [JSON 路由](../api/saas_api/auth/routes.py) 提供 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/refresh`、`POST /auth/logout` 和 `POST /auth/desktop/token`。注册与查询账号返回 `id`、`email`、`personal_workspace_id`。保持该结构兼容已有桌面类型。
+- [浏览器路由](../api/saas_api/auth/browser.py) 提供 `/account/*` 表单和 `/oauth/authorize`。浏览器通过 Cookie 识别用户。当前 Web 会话有效期为 15 分钟，桌面和 API 登录的访问有效期为 15 分钟、会话上限为 30 天，见[会话服务](../api/saas_api/auth/service.py)。
+- [统一错误结构](../api/saas_api/errors.py) 为 `{"error":{"code":"…","message":"…"},"request_id":"…"}`。`X-Request-ID` 是单次 HTTP 请求的追踪号。跨请求的订单、计费与重试需要持久的业务标识。
+
+**授权恢复契约**　可重试错误保留原 HTTP 状态，在同一授权表单提供重试和取消。`GET /oauth/authorize/{flow}` 只允许仍有效、未结束且绑定当前浏览器 Cookie 的流程恢复。注册与找回通过 `desktop_flow` 保留返回路径。普通网页登录的重定向保持兼容。
+
+## 2. 运行边界与接口规则
+
+先在现有 `saas/api/saas_api/` 内按业务建立模块。路由负责输入输出，业务服务负责权限和事务，持久化层负责数据库约束。Web 和桌面共用业务逻辑。控制面部署在服务端，Agent 与本地工具留在用户设备，模型供应商与支付渠道通过服务端适配器接入。
+
+### M05 首个跨端契约
+
+建议新增 `GET /api/v1/context`。Web 通过现有登录 Cookie，桌面通过现有桌面会话读取同一份业务上下文。区分客户端类型与业务角色。浏览器的写操作复用同源请求校验。已有 `GET /auth/me` 维持当前语义。返回字段示例如下，标识为示意值。
+
+```json
+{
+  "user_id": "u1",
+  "personal_workspace_id": "p1",
+  "platform_permissions": [],
+  "memberships": [
+    {
+      "membership_id": "m1",
+      "tenant_id": "t1",
+      "tenant_name": "甲企业",
+      "status": "active",
+      "departments": [{"id": "d1", "name": "销售部"}],
+      "permissions": ["catalog.read", "model.invoke"]
+    }
+  ]
+}
+```
+
+个人用户的 `memberships` 可为空。成员与租户状态在每次访问企业资源时复核。上下文用于界面导航，权限决策由服务端执行。URL 中的企业标识仅选择目标。Web 与桌面不得提交可直接决定付款人的任意账户编号。
+
+### 通用写入与查询
+
+- 写入业务记录和相应审计事件放在同一事务。审计包含用户、有效角色、企业、操作类型、对象、结果、时间和请求编号，避免记录工作文件内容和凭据。
+- 创建租户、邀请、发布、支付和补偿等可重试操作携带 `Idempotency-Key`。作用域包含执行者、租户或个人空间、动作和业务键。相同内容返回原结果，内容不一致返回 409。更新草稿、配额和产品时带版本条件防止覆盖并发修改。
+- 列表分页用游标和稳定排序。输入错误 422，需重新登录 401，权限不足 403，资源不可见 404，状态或版本冲突 409，限流 429，依赖暂不可用 503。稳定的 `error.code` 驱动客户端行为。
+- 文件上传、邀请邮件、支付回调和模型上游跨越进程边界。先持久化业务事件，再由可重试任务处理外部动作。保留失败原因和可查询状态，外部网络等待期间释放数据库事务。
+
+## 3. 企业、成员与管理后台 · M05 至 M08
+
+### 推荐数据关系
+
+| 表或关系 | 关键数据和约束 |
+| --- | --- |
+| `platform_roles` | 运营用户与平台权限。通过受控初始化授予首位运营人员，保留授予记录 |
+| `tenants` | 企业标识、名称、状态、版本。首位管理员尚未接受时可标为待激活 |
+| `memberships` | 企业、用户、角色、状态、加入与退出时间。同一用户和企业只有一条有效关系，退出记录保留 |
+| `departments` | 企业、上级部门、名称、状态。同企业同级约束，根部门单独处理空上级语义，禁止循环 |
+| `member_departments` | 企业、成员、部门、可选主部门。用企业标识参与外键，避免关联其他企业记录 |
+| `invitations` | 目标企业、接收邮箱、角色、部门、截止时间、接受者和状态。接受、撤回与过期互斥 |
+| `audit_events` | 记录管理行为，按租户、对象与时间查询。平台操作与企业操作分别授权 |
+
+**M05 待确定**　首版建议每个账号至多一家有效企业，保留个人空间。以成员表保存关联，若采纳则用数据库条件唯一约束保护并发加入。企业停用只暂停在线能力，恢复后按有效成员关系恢复。多部门员工开始企业任务时选择已授权的计费部门，运行中不因界面切换更换归属。
+
+**邀请事务**　核对接收账号与邀请目标，确认申请人对邮箱的所有权。锁定邀请，复核状态和企业，建立成员与部门关联，更新接受信息并记录审计。同一接收人重复确认可取得原结果。最后一名管理员退出前在同一事务完成交接。个人空间在加入、调岗和退出时均保留。
+
+### 接口划分
+
+以下路径均相对 `/api/v1`。`T` 仅为本表和后续表中的 `/tenants/{tenant_id}` 路径缩写。
+
+| 任务 | 建议接口 | 范围与验收 |
+| --- | --- | --- |
+| M05 | `GET /context`、`GET /invitations`、`POST /invitations/{id}/accept` | 当前用户、可用空间和本人邀请。验证邀请过期、重复接受和不同用户并发 |
+| M06 | `GET/POST /ops/tenants`、`GET/PATCH /ops/tenants/{id}`、`POST /ops/tenants/{id}/admin-invitations` | 租户与首位管理员。重复提交只产生一个租户，邮件失败可重试 |
+| M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
+| M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
+| M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/revoke`、`POST T/memberships/me/leave` | 邀请、撤回和主动退出。变更后刷新上下文，下一次企业调用按新权限处理 |
+
+## 4. 模板发布与连接器 · M09 至 M13
+
+| 对象 | 数据与状态 | 建议接口 |
+| --- | --- | --- |
+| 技能和连接器 | `skills`、`skill_versions`、`connectors`、`connector_versions`。版本化技能包、允许工具、授权方式与连接定义 | `T/skills`、`T/connectors`、`T/connectors/{id}/test` |
+| 模板 | `agent_templates` 维护草稿，引用确定版本的技能和连接器，记录角色说明、模型偏好和变更版本 | `GET/POST T/agents`、`PATCH T/agents/{id}`、`POST T/agents/{id}/preview` |
+| 发布 | `releases` 记录不可变版本、摘要、签名和存储标识，`release_departments` 决定部门可见范围 | `POST T/agents/{id}/releases`、`GET T/releases`、`POST T/releases/{id}/withdraw` |
+| 员工目录 | 过滤已撤回、已停用、无权读取的资源。每次下载重查成员与部门 | `GET T/catalog`、`GET T/releases/{id}/manifest`、`GET T/releases/{id}/download` |
+| MCP 调用 | 维护成员授权和可调用工具。动态检查服务状态和调用权限 | `GET T/connectors/{id}/status`、`POST T/connectors/{id}/authorize`，按部署选用受控代理 |
+
+发布流程依次为草稿校验、生成临时包、核验内容、写入私有存储、提交可见版本及部门范围。失败时清理未引用的临时产物，旧版本仍可下载。已发布内容发生修改时生成新版本。撤回阻止新的在线获取，对个人设备上的副本明确提示其保留边界。
+
+**发布清单 v1 草案**　双方共用 `schema_version`、`tenant_id`、`template_id`、`release_id`、`version`、`min_client_version`、`files[]`、`skills[]`、`connectors[]`、`model_preference`。每个文件包含相对路径、字节数、SHA-256 摘要。签名覆盖规范化的清单及包摘要，记录签名密钥标识。服务端与客户端共用一份合法样例和错误样例。明确允许发布的文件类型与工具权限，排除个人资料、凭据、工作区、未授权脚本与定时任务。桌面安装和回滚见[桌面接入](desktop.md)。
+
+## 5. 计费、模型与支付 · M14 至 M21
+
+| 业务 | 数据关系与唯一性 | 建议入口 |
+| --- | --- | --- |
+| 账户 | `credit_accounts` 归个人空间或企业，两种归属互斥且各自唯一。`credit_lots` 保存来源、批次和有效期，`ledger_entries` 保存追加式流水 | `GET /credits/balance`、`GET /credits/entries`，按已校验空间读取 |
+| 配额与预占 | `quota_policies` 按企业、部门或员工、周期配置。`quota_usage` 和 `reservations` 记录在途和已结算数量 | `GET/PUT T/limits`、`GET T/usage`。预占和结算为服务端内部动作 |
+| 模型 | `models`、`rate_versions`、`model_requests`。一次任务可有多次请求，分别记录供应商请求号、费率快照、计费归属、用量和最终状态 | `GET /models`、`POST /model-requests`，另设流式传输适配。`/ops/models` 维护路由和费率 |
+| 商品与支付 | `products`、`orders`、`payment_events`、`subscriptions`、`grant_events`。渠道事件唯一、订单快照固定。会员每个订阅周期只赠一次，积分包每笔有效订单只发一次 | `/ops/products`、`GET /products`、`POST /orders`、`GET /orders/{id}`、支付渠道回调 |
+| 对账与审计 | 将业务事件、订单号、模型请求号和流水关联。补偿通过新流水与原事件关联 | `/ops/orders`、`/ops/reconciliation`、`/ops/audit` |
+
+### 每次模型调用
+
+1. 查验身份、当前空间及服务端保存的任务归属，确定账户、部门、员工、模型和费率版本。个人请求只使用个人账户。企业请求取池内可用余额、部门剩余额度、员工剩余额度的最小值。各数值均扣除有效预占，跳过未设限项。
+2. 在同一事务内按固定顺序更新账户和适用的限额记录，写入唯一请求和预占。余额不足拒绝调用，不能切到个人支付。上游发送前记录可追溯状态，按预算限制最大输出。
+3. 上游成功后按实际用量和锁定费率记一笔扣分，释放多余预占。部门和员工用量用于统计限额。确认未调用可释放。断流、超时或未知用量进入待核对，避免自动重发已可能消费的请求。
+4. 已发生用量依原归属结算。调岗、离职或空间切换后，新请求重新校验。在途预占沿用原周期。实际消耗意外超过预占时记录差额交由对账处理，禁止自动转扣其他账户。
+
+**回归样例**　企业、部门、员工分别余 1,000、300、80 分。并发两笔各预占 50 分，最多一笔成功。成功请求结算 12 分后应分别余 988、288、68 分。重复通知后仍只扣一次 12 分。
+
+### 会员和订单
+
+订单记录购买人、受益账户、商品版本、金额和币种。支付状态与积分发放状态分开。支付确认和待发放事件在同一事务写入。首次开通与周期任务共用订阅周期唯一键。积分包按订单发放。重复或乱序事件按原业务身份核对。退款、用量未知和已部分消费的批次保留可追溯记录。具体有效期、计价精度、扣减顺序、周期时区、退款规则和真实渠道仍待确定。
+
+## 6. 迁移与验收
+
+1. 从当前迁移头顺序增量升级。重用现有用户与个人空间标识。每次迁移同时核对 [Alembic 环境](../api/migrations/env.py)、[就绪测试](../api/tests/test_health.py) 中的目标版本、API 说明和接口契约。覆盖空库、旧数据升级、重复执行和迁移落后。
+2. M05 优先跑甲乙两家企业、两个部门、普通用户、管理员和平台运营的权限矩阵。M10 覆盖私有发布、部门变更和撤回。M15 起在 PostgreSQL 上验证并发预占、重复入账、跨账期、失败回滚、断流后核对。
+3. 沿用 [独立后端测试命令](../api/README.md)。每轮记录相应版本、接口、测试和实际完成状态。M22 运行跨端回归，M23 区分模拟与真实渠道证据，M24 演练迁移、恢复和账务核对。

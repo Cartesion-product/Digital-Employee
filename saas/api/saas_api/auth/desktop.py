@@ -20,7 +20,7 @@ from .service import AuthService, digest
 CLIENT_ID = "hermes-desktop"
 AUTHORIZE_TTL = timedelta(minutes=10)
 CODE_TTL = timedelta(minutes=2)
-VERIFIER_PATTERN = r"^[A-Za-z0-9._~-]{32,128}$"
+VERIFIER_PATTERN = r"^[A-Za-z0-9._~-]{43,128}$"
 VALUE_PATTERN = r"^[A-Za-z0-9_-]{32,128}$"
 
 
@@ -57,6 +57,16 @@ class DesktopFlow:
                 browser_digest=digest(browser), expires_at=now + AUTHORIZE_TTL,
             ))
         return flow_id
+
+    def can_resume(self, flow_id: UUID, browser: str) -> bool:
+        if not browser:
+            return False
+        with self.auth.sessions() as db:
+            flow = db.get(DesktopAuthorization, flow_id)
+            return bool(
+                flow is not None and flow.finished_at is None and flow.expires_at > datetime.now(UTC)
+                and compare_digest(flow.browser_digest, digest(browser))
+            )
 
     def finish(self, flow_id: UUID, browser: str, credentials: Credentials | None) -> str:
         with self.auth.sessions.begin() as db:

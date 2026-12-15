@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { app, ipcMain, safeStorage, shell } from 'electron'
 
-import { generatePkcePair, generateState, parseLoopbackCallback } from './native-oauth'
+import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
 import type { SaaSAccount } from './saas-account-types'
 
 interface Tokens {
@@ -34,11 +34,20 @@ function origin() {
 }
 
 async function request<T>(route: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(origin() + route, {
-    ...init,
-    redirect: 'error',
-    signal: AbortSignal.timeout(10_000)
-  })
+  const url = origin() + route
+  let response: Response
+  try {
+    response = await fetch(url, {
+      ...init,
+      redirect: 'error',
+      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
+    })
+  } catch {
+    throw new Error('saas_account_unavailable')
+  }
+  if (response.status >= 500) {
+    throw new Error('saas_account_unavailable')
+  }
   if (!response.ok) {
     throw new ResponseError(response.status)
   }
@@ -138,11 +147,20 @@ async function signIn(): Promise<SaaSAccount> {
   let redirectUri = ''
   const server = createServer()
   try {
+    // Report an unreachable account service before waiting for the browser callback.
+    await request('/health/live', { signal })
+    signal.throwIfAborted()
     const code = await new Promise<string>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true })
       server.once('error', reject)
       server.on('request', (incoming, response) => {
-        const callback = new URL(incoming.url ?? '/', redirectUri)
+        let callback: URL
+        try {
+          callback = new URL(incoming.url ?? '/', redirectUri)
+        } catch {
+          response.writeHead(400).end('Invalid Hermes callback')
+          return
+        }
         if (
           incoming.method !== 'GET' ||
           callback.pathname !== '/auth/callback' ||
@@ -192,6 +210,11 @@ async function signIn(): Promise<SaaSAccount> {
     signal.throwIfAborted()
     saveTokens(tokens)
     return identity
+  } catch (error) {
+    if (controller.signal.aborted || error instanceof NativeLoginCancelledError) {
+      throw new Error('saas_account_cancelled')
+    }
+    throw error
   } finally {
     pending = undefined
     server.close()

@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from secrets import token_urlsafe
 from smtplib import SMTP, SMTPException
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import SecretStr
 from sqlalchemy import select, update
@@ -44,12 +45,15 @@ class RecoveryMail:
                    os.environ.get("SAAS_SMTP_FROM", "no-reply@example.com"), origin,
                    os.environ.get("SAAS_SMTP_STARTTLS", "1") == "1")
 
-    def send(self, recipient: str, token: str) -> None:
+    def send(self, recipient: str, token: str, *, desktop_flow: UUID | None = None) -> None:
         message = EmailMessage()
         message["From"] = self.sender
         message["To"] = recipient
         message["Subject"] = "Reset your Hermes password"
-        message.set_content(f"Reset your password: {self.origin}/account/reset?token={token}\nExpires in 30 minutes.")
+        link = f"{self.origin}/account/reset?token={token}"
+        if desktop_flow is not None:
+            link += f"&desktop_flow={desktop_flow}"
+        message.set_content(f"Reset your password: {link}\nExpires in 30 minutes.")
         with SMTP(self.host, self.port, timeout=5) as smtp:
             if self.starttls:
                 smtp.starttls(context=create_default_context())
@@ -61,7 +65,7 @@ class Recovery:
         self.auth = auth
         self.mail = mail
 
-    def request_reset(self, email: str) -> None:
+    def request_reset(self, email: str, *, desktop_flow: UUID | None = None) -> None:
         if self.mail is None:
             raise ApiError(503, "recovery_unavailable", "Password recovery is temporarily unavailable")
         with self.auth.sessions.begin() as db:
@@ -74,7 +78,7 @@ class Recovery:
                 expires_at=datetime.now(UTC) + RESET_TTL,
             ))
             try:
-                self.mail.send(email, token)
+                self.mail.send(email, token, desktop_flow=desktop_flow)
             except (OSError, SMTPException):
                 db.rollback()
                 logger.warning("Password recovery mail could not be delivered")
