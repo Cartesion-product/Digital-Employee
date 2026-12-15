@@ -48,7 +48,7 @@
 
 个人用户的 `memberships` 可为空。成员与租户状态在每次访问企业资源时复核。上下文用于界面导航，权限决策由服务端执行。URL 中的企业标识仅选择目标。Web 与桌面不得提交可直接决定付款人的任意账户编号。
 
-M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/memberships/me/leave` 管理桌面的空间偏好与退出。下一步任务入口须在服务端重新确定成员、部门与付款归属。
+M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/memberships/me/leave` 管理桌面的空间偏好与退出。M08b1 在任务入口重新确定成员、部门与付款归属。
 
 ### 通用写入与查询
 
@@ -69,7 +69,7 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 | `departments` | 企业、上级部门、名称、状态。同企业同级约束，根部门单独处理空上级语义，禁止循环 |
 | `member_departments` | 企业、成员、部门、可选主部门。用企业标识参与外键，避免关联其他企业记录 |
 | `invitations` | 目标企业、接收邮箱、角色、部门、截止时间、接受者和状态。接受、撤回与过期互斥 |
-| `audit_events` | 记录管理行为，按租户、对象与时间查询。平台操作与企业操作分别授权 |
+| `task_owners` | 同一账号与创建请求标识只对应一个任务。保存个人空间，或企业、成员与部门的原始归属 |\n| `audit_events` | 记录管理行为，按租户、对象与时间查询。平台操作与企业操作分别授权 |
 
 **首版成员策略**　每个账号至多一家有效企业，保留个人空间。迁移 `0004_org_context` 在 PostgreSQL 用部分唯一索引约束有效成员关系，并用复合外键限制部门层级及成员部门关联的企业范围。停用企业暂停权限，原成员关系继续保留。只有一个已分配且有效的部门时返回 `billing_department_id`。多部门员工开始企业任务时选择已授权的计费部门，运行中保持原归属。
 
@@ -94,6 +94,9 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 | M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
 | M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/resend`、`POST T/invitations/{id}/revoke`、`POST T/members/{id}/transfer-admin`、`POST T/memberships/me/leave` | 本企业员工邀请、重发、撤回与交接。交接同事务提升接任者、更新原管理员角色和写审计。变更后刷新上下文，下一次企业调用按新权限处理 |
+| M08b1 | `POST /tasks`、`GET /tasks/{task_id}` | 桌面 Bearer 会话登记和检查任务归属。每次读任务和重试登记均验证原企业、成员和部门当前可用 |
+
+**任务归属**　迁移 `0008_task_owners` 新增仅追加的归属记录。创建时提交 UUID 形式的 `request_id` 和 `space`。企业空间携带企业、成员、计费部门三个标识。服务端校验当前账号和资格，从个人空间或企业推导 `payer_id`，返回 `task_id`、`user_id`、`space` 和 `payer_id`。同账号并发重试收敛为同一任务，按原键指定不同空间返回 409。其他账号读取任务返回 404。调岗、停用和退出返回 403，原记录由服务端保留供后续按原归属结算。M14 将付款主体映射到积分账户，M16 在请求事务内复用归属校验。
 
 **部门层级与停用**　M07a 复用现有部门表。写入持有企业行锁，验证同企业上级、同级名称与无循环层级。停用前须迁移有效成员及有效子部门，并撤回未过期待接受的邀请。部门变更与审计同事务。成员上下文继续只返回有效部门，改名后刷新即可看到新名称。
 

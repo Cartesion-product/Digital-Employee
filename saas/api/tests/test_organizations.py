@@ -1,4 +1,5 @@
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -121,3 +122,91 @@ def test_database_rejects_cross_tenant_departments_and_second_active_membership(
         db.add(Membership(id=uuid4(), tenant_id=beta, user_id=UUID(accounts["employee"]["id"]), role="employee"))
     with Session(engine) as db, pytest.raises(IntegrityError), db.begin():
         db.add(Department(id=uuid4(), tenant_id=alpha, name="销售部"))
+
+
+def test_task_ownership_is_account_scoped_and_idempotent(auth_client, organization):
+    _, accounts, alpha, beta, sales, finance, employee = organization
+    client = auth_client
+
+    def sign_in(role):
+        login = client.post("/auth/login", json=credentials(f"{role}@example.com"))
+        assert login.status_code == 200
+        return bearer(login.json()["access_token"])
+
+    headers = sign_in("employee")
+    other_headers = sign_in("other")
+    path = "/api/v1/tasks"
+    enterprise = {
+        "kind": "enterprise",
+        "tenant_id": str(alpha),
+        "membership_id": str(employee),
+        "department_id": str(sales),
+    }
+    request = {"request_id": str(uuid4()), "space": enterprise}
+    assert client.post(path, json=request).status_code == 401
+    for invalid in (
+        {**enterprise, "department_id": str(finance)},
+        {**enterprise, "tenant_id": str(beta)},
+        {**enterprise, "membership_id": str(uuid4())},
+    ):
+        assert client.post(path, headers=headers, json={**request, "space": invalid}).status_code == 403
+    assert client.post(path, headers=headers, json={**request, "payer_id": str(beta)}).status_code == 422
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, retry = pool.map(lambda _: client.post(path, headers=headers, json=request), range(2))
+    assert first.status_code == retry.status_code == 200
+    task = first.json()
+    assert task == retry.json() == {
+        "task_id": task["task_id"], "user_id": accounts["employee"]["id"], "space": enterprise, "payer_id": str(alpha)
+    }
+    assert first.headers["Cache-Control"] == "no-store"
+    task_path = f"{path}/{task['task_id']}"
+    assert client.get(task_path, headers=other_headers).status_code == 404
+
+    personal = {"kind": "personal"}
+    assert client.post(path, headers=headers, json={**request, "space": personal}).status_code == 409
+    start_personal = client.post(path, headers=headers, json={"request_id": str(uuid4()), "space": personal})
+    assert start_personal.status_code == 200
+    assert start_personal.json()["payer_id"] == accounts["employee"]["personal_workspace_id"]
+    assert client.get(task_path, headers=headers).json() == task
+
+
+def test_task_access_rechecks_department_tenant_and_membership(auth_client, organization):
+    engine, _, alpha, _, sales, finance, employee = organization
+    client = auth_client
+    login = client.post("/auth/login", json=credentials("employee@example.com"))
+    headers = bearer(login.json()["access_token"])
+    path = "/api/v1/tasks"
+    scope = {
+        "kind": "enterprise", "tenant_id": str(alpha), "membership_id": str(employee), "department_id": str(sales)
+    }
+    request = {"request_id": str(uuid4()), "space": scope}
+    result = client.post(path, headers=headers, json=request)
+    assert result.status_code == 200
+    task = result.json()
+    task_path = f"{path}/{task['task_id']}"
+
+    with Session(engine) as db, db.begin():
+        db.delete(db.get_one(MemberDepartment, (alpha, employee, sales)))
+        db.add(MemberDepartment(tenant_id=alpha, membership_id=employee, department_id=finance))
+    response = client.get(task_path, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "task_department_unavailable"
+    assert client.post(path, headers=headers, json=request).status_code == 403
+
+    next_task = client.post(
+        path, headers=headers, json={"request_id": str(uuid4()), "space": {**scope, "department_id": str(finance)}}
+    ).json()
+    next_path = f"{path}/{next_task['task_id']}"
+    with Session(engine) as db, db.begin():
+        db.get_one(Tenant, alpha).status = "suspended"
+    assert client.get(next_path, headers=headers).status_code == 403
+    with Session(engine) as db, db.begin():
+        db.get_one(Tenant, alpha).status = "active"
+    assert client.get(next_path, headers=headers).json() == next_task
+
+    assert client.post(f"/api/v1/tenants/{alpha}/memberships/me/leave", headers=headers).status_code == 200
+    assert client.get(next_path, headers=headers).status_code == 403
+    assert client.post(
+        path, headers=headers, json={"request_id": str(uuid4()), "space": {"kind": "personal"}}
+    ).status_code == 200

@@ -23,6 +23,7 @@ from .organizations.join import invitation_routes
 from .organizations.platform import PlatformTenants
 from .organizations.portal import portal_routes
 from .organizations.routes import organization_routes
+from .tasks import task_routes
 
 
 def create_app() -> FastAPI:
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(portal_routes(auth, tenants))
     app.include_router(enterprise_routes(auth))
     app.include_router(member_routes(auth, invitations))
+    app.include_router(task_routes(auth))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:
