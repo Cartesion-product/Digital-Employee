@@ -6,8 +6,8 @@
 
 ## 1. 可继续使用的 M01 至 M03
 
-- 服务目录 `saas/api/` 独立管理 Python 3.14、uv 依赖、FastAPI、SQLAlchemy、Alembic 和 PostgreSQL 17。开发库、测试库分别使用 55432 和 55433 端口。本机 API 默认地址为 `http://127.0.0.1:8010`。
-- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。当前迁移头是 `0003_browser_auth`。
+- 服务目录 `saas/api/` 独立管理 Python 3.14、uv 依赖、FastAPI、SQLAlchemy、Alembic 和 PostgreSQL 17。开发库、测试库分别使用 55432 和 55433 端口。手动启动示例使用 8010，`start-desktop.cmd` 的本机百炼联调服务使用 `http://127.0.0.1:8012`。
+- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。M03 的迁移为 `0003_browser_auth`。M09 已升级到 `0010_resources`，可用 `alembic current` 核对。
 - 已有 [用户与认证模型](../api/saas_api/models.py) 和 [浏览器相关模型](../api/saas_api/auth/browser_models.py)。`users.id` 是稳定用户标识，邮箱归 `password_identities`，`personal_workspaces.user_id` 唯一。保留个人空间主键和现有会话关系，新增表通过增量迁移引入。
 - [JSON 路由](../api/saas_api/auth/routes.py) 提供 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/refresh`、`POST /auth/logout` 和 `POST /auth/desktop/token`。注册与查询账号返回 `id`、`email`、`personal_workspace_id`。保持该结构兼容已有桌面类型。
 - 桌面在启动、窗口获焦及定期校验时复用 `/auth/me`，访问令牌失效后尝试 `/auth/refresh`。在线退出复用 `/auth/logout`，仅退出本机只清除本机凭据。M04b 无新增接口或迁移。
@@ -104,10 +104,12 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 4. 模板发布与连接器 · M09 至 M13
 
-| 对象 | 数据与状态 | 建议接口 |
+M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--2026-12-15)。发布和目录由 M10 接续，员工工具授权由 M13 接续。
+
+| 对象 | 数据与状态 | 接口 |
 | --- | --- | --- |
-| 技能和连接器 | `skills`、`skill_versions`、`connectors`、`connector_versions`。版本化技能包、允许工具、授权方式与连接定义 | `T/skills`、`T/connectors`、`T/connectors/{id}/test` |
-| 模板 | `agent_templates` 维护草稿，引用确定版本的技能和连接器，记录角色说明、模型偏好和变更版本 | `GET/POST T/agents`、`PATCH T/agents/{id}`、`POST T/agents/{id}/preview` |
+| 技能和连接器 | `enterprise_resources` 保存当前状态，`resource_versions` 追加技能文件、允许工具、授权方式与连接定义 | `T/skills`、`T/connectors`、`T/connectors/{id}/test` |
+| 模板 | 共用上述两张表。草稿按版本引用技能和连接器，记录角色、步骤、默认模型和可见部门 | `GET/POST T/agents`、`PATCH T/agents/{id}`、`POST T/agents/{id}/preview` |
 | 发布 | `releases` 记录不可变版本、摘要、签名和存储标识，`release_departments` 决定部门可见范围 | `POST T/agents/{id}/releases`、`GET T/releases`、`POST T/releases/{id}/withdraw` |
 | 员工目录 | 过滤已撤回、已停用、无权读取的资源。每次下载重查成员与部门 | `GET T/catalog`、`GET T/releases/{id}/manifest`、`GET T/releases/{id}/download` |
 | MCP 调用 | 维护成员授权和可调用工具。动态检查服务状态和调用权限 | `GET T/connectors/{id}/status`、`POST T/connectors/{id}/authorize`，按部署选用受控代理 |
@@ -124,7 +126,7 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 | --- | --- | --- |
 | 账户 | `credit_accounts` 归个人空间或企业，两种归属互斥且各自唯一。`credit_lots` 保存来源、批次和有效期，`ledger_entries` 保存追加式流水 | `GET /credits/balance`、`GET /credits/entries`，按已校验空间读取 |
 | 配额与预占 | `quota_policies` 按企业、部门或员工、周期配置。`quota_usage` 和 `reservations` 记录在途和已结算数量 | `GET/PUT T/limits`、`GET T/usage`。预占和结算为服务端内部动作 |
-| 模型 | `models`、`rate_versions`、`model_requests`。一次任务可有多次请求，分别记录供应商请求号、费率快照、计费归属、用量和最终状态 | `GET /models`、`POST /model-requests`，另设流式传输适配。`/ops/models` 维护路由和费率 |
+| 模型 | 已使用 `platform_models` 和 `model_rates`。M16 补充请求记录，分别保存供应商请求号、费率快照、计费归属、用量和最终状态 | `GET /api/v1/models`、`POST /api/v1/tasks/{task_id}/chat/completions`。`/ops/models` 维护目录和费率 |
 | 商品与支付 | `products`、`orders`、`payment_events`、`subscriptions`、`grant_events`。渠道事件唯一、订单快照固定。会员每个订阅周期只赠一次，积分包每笔有效订单只发一次 | `/ops/products`、`GET /products`、`POST /orders`、`GET /orders/{id}`、支付渠道回调 |
 | 对账与审计 | 将业务事件、订单号、模型请求号和流水关联。补偿通过新流水与原事件关联 | `/ops/orders`、`/ops/reconciliation`、`/ops/audit` |
 
@@ -149,7 +151,7 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 2026-12-15 平台模型目录与企业权限
 
-迁移 `0009_model_catalog` 的 platform_models 以稳定 UUID 和唯一百炼标识关联 model_rates。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。GET /api/v1/models 可按 tenant_id 或已绑定 task_id 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
+迁移 `0009_model_catalog` 的 `platform_models` 以稳定 UUID 和唯一百炼标识关联 `model_rates`。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。`GET /api/v1/models` 可按 `tenant_id` 或已绑定的 `task_id` 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
 
 ## M09 实际契约 · 2026-12-15
 
