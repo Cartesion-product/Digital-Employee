@@ -91,9 +91,11 @@
 | M06b | `POST /ops/tenants/{id}/admin-invitations` | 通过幂等键重发首位管理员邀请，区分发送中、已发送和发送失败 |
 | M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
-| M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/revoke`、`POST T/memberships/me/leave` | 邀请、撤回和主动退出。变更后刷新上下文，下一次企业调用按新权限处理 |
+| M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/resend`、`POST T/invitations/{id}/revoke`、`POST T/members/{id}/transfer-admin`、`POST T/memberships/me/leave` | 本企业员工邀请、重发、撤回与交接。交接同事务提升接任者、更新原管理员角色和写审计。变更后刷新上下文，下一次企业调用按新权限处理 |
 
 **部门层级与停用**　M07a 复用现有部门表。写入持有企业行锁，验证同企业上级、同级名称与无循环层级。停用前须迁移有效成员及有效子部门，并撤回未过期待接受的邀请。部门变更与审计同事务。成员上下文继续只返回有效部门，改名后刷新即可看到新名称。
+
+**成员管理**　M07b 的 `GET T/members` 可按邮箱和部门筛选。员工邀请重发沿用首位管理员邮件的幂等机制，新码使旧码失效。企业管理员的员工邀请管理只涵盖本企业员工邀请。交接目标须为同企业有效且账号正常的其他成员。离职与全局账号停用各自独立。
 
 ## 4. 模板发布与连接器 · M09 至 M13
 

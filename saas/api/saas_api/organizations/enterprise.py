@@ -21,7 +21,7 @@ from .departments import (
 )
 from .portal import shell
 
-DEPARTMENT_ERRORS = {
+ENTERPRISE_ERRORS = {
     "department_cycle": "该调整会形成循环层级，请选择其他上级部门。",
     "department_in_use": "请先迁移现有成员或子部门，并撤回该部门的待处理邀请。",
     "department_name_exists": "同一上级部门下已有此名称。",
@@ -29,6 +29,14 @@ DEPARTMENT_ERRORS = {
     "tenant_permission_denied": "当前账号没有管理此企业的权限。",
     "tenant_not_found": "找不到该企业。",
     "invalid_browser_request": "表单已失效，请重新打开页面。",
+    "last_tenant_admin": "请先把管理员角色交接给其他有效成员。",
+    "invalid_admin_successor": "请选择另一位正常在职的企业成员。",
+    "membership_not_found": "找不到此成员。",
+    "membership_inactive": "该成员已退出或被移除。",
+    "invitation_mail_unavailable": "邮件服务暂不可用，请稍后重试。",
+    "invitation_sending": "邮件正在发送，请稍后刷新。",
+    "invitation_cannot_resend": "此邀请已接受、已撤回或企业已停用。",
+    "idempotency_conflict": "请重新打开邀请表单。",
 }
 
 
@@ -36,23 +44,32 @@ def department_path(tenant_id: UUID) -> str:
     return f"/enterprise/{tenant_id}/departments"
 
 
+def members_path(tenant_id: UUID) -> str:
+    return f"/enterprise/{tenant_id}/members"
+
+
+def invitations_path(tenant_id: UUID) -> str:
+    return f"/enterprise/{tenant_id}/invitations"
+
+
 def enterprise_page(tenant_id: UUID, title: str, content: str, status: int = 200):
     path = department_path(tenant_id)
     navigation = (
         f'<a class="brand" href="{path}">Hermes 企业管理</a>'
-        f'<nav aria-label="主导航"><a href="{path}">部门</a><a href="/account">我的账号</a></nav>'
+        f'<nav aria-label="主导航"><a href="{path}">部门</a><a href="{members_path(tenant_id)}">成员</a>'
+        f'<a href="{invitations_path(tenant_id)}">邀请</a><a href="/account">我的账号</a></nav>'
     )
     return shell(title, content, status, navigation=navigation)
 
 
-def department_problem(tenant_id: UUID, exc: ApiError):
+def enterprise_problem(tenant_id: UUID, exc: ApiError, path: str, label: str):
     if exc.status == 401:
         return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
-    message = DEPARTMENT_ERRORS.get(exc.code, "操作未完成，请检查填写内容后重试。")
+    message = ENTERPRISE_ERRORS.get(exc.code, "操作未完成，请检查填写内容后重试。")
     return enterprise_page(
         tenant_id,
         "请求未完成",
-        f'<p role="alert">{message}</p><p><a href="{department_path(tenant_id)}">返回部门</a></p>',
+        f'<p role="alert">{message}</p><p><a href="{path}">{label}</a></p>',
         exc.status,
     )
 
@@ -85,9 +102,19 @@ def department_table(tenant_id: UUID, departments: list[DepartmentRow], csrf: st
             "保存部门",
         )
         change = form(path, csrf, field("active", "", "hidden", "false" if dept.active else "true"), label)
+        members = (
+            f'<a href="{members_path(tenant_id)}?department_id={dept.id}">{dept.member_count}</a>'
+            if dept.member_count
+            else "0"
+        )
+        pending = (
+            f'<a href="{invitations_path(tenant_id)}">{dept.pending_invitation_count}</a>'
+            if dept.pending_invitation_count
+            else "0"
+        )
         rows.append(
             f"<tr><td>{escape(dept.name)}</td><td>{escape(parent)}</td><td>{state}</td>"
-            f"<td>{dept.member_count}</td><td>{dept.pending_invitation_count}</td>"
+            f"<td>{members}</td><td>{pending}</td>"
             f"<td><details><summary>编辑</summary>{edit}{change}</details></td></tr>"
         )
     return (
@@ -114,7 +141,7 @@ def enterprise_routes(auth: AuthService) -> APIRouter:
             with auth.sessions() as db:
                 directory = department_directory(db, tenant_id, actor.id)
         except ApiError as exc:
-            return department_problem(tenant_id, exc)
+            return enterprise_problem(tenant_id, exc, department_path(tenant_id), "返回部门")
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
         table = department_table(tenant_id, directory.departments, csrf)
         create = form(
@@ -156,6 +183,6 @@ def enterprise_routes(auth: AuthService) -> APIRouter:
         try:
             return await run_in_threadpool(save, request, tenant_id, department_id, await posted(request))
         except ApiError as exc:
-            return department_problem(tenant_id, exc)
+            return enterprise_problem(tenant_id, exc, department_path(tenant_id), "返回部门")
 
     return router

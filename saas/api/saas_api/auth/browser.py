@@ -75,10 +75,14 @@ def problem(exc: ApiError) -> HTMLResponse:
     return response
 
 
-async def posted(request: Request) -> dict[str, str]:
-    async with request.form(max_fields=5) as data:
+async def posted(request: Request, *, repeated: str | None = None) -> dict:
+    max_fields = 25 if repeated else 5
+    async with request.form(max_fields=max_fields) as data:
+        fields = data.multi_items()
         body = dict(data)
-    if not all(isinstance(value, str) for value in body.values()):
+        if repeated:
+            body[repeated] = data.getlist(repeated)
+    if len(fields) > max_fields or not all(isinstance(value, str) for _, value in fields):
         raise ApiError(400, "invalid_browser_request", "请重新打开表单后再试。")
     cookie = request.cookies.get(BROWSER_COOKIE, "")
     if not cookie or not compare_digest(body.pop("csrf", "").encode(), cookie.encode()):
@@ -86,7 +90,7 @@ async def posted(request: Request) -> dict[str, str]:
     return body
 
 
-def parsed(model: type[BaseModel], values: dict[str, str]):
+def parsed(model: type[BaseModel], values: dict):
     try:
         return model.model_validate(values)
     except ValidationError:

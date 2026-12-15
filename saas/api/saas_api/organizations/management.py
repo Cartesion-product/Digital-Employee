@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
+from ..models import User
 from .context import tenant_permissions
 from .models import AuditEvent, Department, MemberDepartment, Membership, PlatformRole, Tenant
 
@@ -118,11 +119,13 @@ def keep_an_admin(db: Session, membership: Membership) -> None:
         membership.role == "admin"
         and db.scalar(
             select(Membership.id)
+            .join(User, User.id == Membership.user_id)
             .where(
                 Membership.tenant_id == membership.tenant_id,
                 Membership.id != membership.id,
                 Membership.role == "admin",
                 Membership.status == "active",
+                User.disabled_at.is_(None),
             )
             .limit(1)
         )
@@ -167,6 +170,8 @@ def change_member(
         audit(db, tenant_id, actor_id, actor_role, "membership.removed", member.id, request_id)
         return member_view(db, member)
     if body.role is not None and member.role != body.role:
+        if body.role == "admin" and db.get_one(User, member.user_id, with_for_update=True).disabled_at:
+            raise ApiError(409, "invalid_admin_successor", "Choose another active enterprise member")
         keep_an_admin(db, member)
         member.role = body.role
         audit(db, tenant_id, actor_id, actor_role, "membership.role_changed", member.id, request_id)

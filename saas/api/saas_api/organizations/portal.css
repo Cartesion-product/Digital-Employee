@@ -48,6 +48,9 @@ button { border: 1px solid transparent; color: var(--on-button); background: var
 .quiet, dt { color: var(--muted); }
 .next { display: inline-block; margin-top: 12px; }
 details[open] form { margin-top: 10px; }
+fieldset { border: 1px solid var(--line); margin: 0 0 12px; border-radius: 6px; }
+.option { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.leave-panel { margin-top: 20px; }
 dl { display: flex; gap: 20px 36px; flex-wrap: wrap; }
 dd { margin: 2px 0 0; }
 @media (max-width: 760px) {

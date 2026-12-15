@@ -23,7 +23,7 @@ from .departments import (
     create_department,
     department_directory,
 )
-from .invitations import InvitationCode, Invitations, InvitationView, InviteEmployee
+from .invitations import InvitationCode, Invitations, InvitationView, InviteEmployee, ManagedInvitations
 from .management import (
     AuditView,
     MemberChange,
@@ -35,6 +35,7 @@ from .management import (
     tenant_audit,
 )
 from .platform import OpenTenant, PlatformTenants, TenantDetail, TenantPage
+from .members import MemberDirectory, list_members, transfer_admin
 from .platform_accounts import AuditPage, UserPage, UserStatus, UserView, change_user_status, list_users, platform_audit
 
 
@@ -90,6 +91,26 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
         allow_attempt(auth.sessions, (f"invitation:issue:{account.id}", 20))
         return invitations.issue(account, tenant_id, body, key, request.state.request_id)
 
+    @router.get("/tenants/{tenant_id}/invitations")
+    def managed_invitations(
+        tenant_id: UUID,
+        account: Identity,
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> ManagedInvitations:
+        return invitations.for_manager(account, tenant_id, cursor, limit)
+
+    @router.post("/tenants/{tenant_id}/invitations/{invitation_id}/resend")
+    def resend_employee(
+        tenant_id: UUID,
+        invitation_id: UUID,
+        account: Identity,
+        request: Request,
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")],
+    ) -> InvitationView:
+        allow_attempt(auth.sessions, (f"invitation:issue:{account.id}", 20))
+        return invitations.resend_employee(account, tenant_id, invitation_id, key, request.state.request_id)
+
     @router.post("/tenants/{tenant_id}/invitations/{invitation_id}/revoke")
     def revoke_invitation(tenant_id: UUID, invitation_id: UUID, account: Identity, request: Request) -> InvitationView:
         return invitations.revoke(account, tenant_id, invitation_id, request.state.request_id)
@@ -104,6 +125,23 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
     ) -> MemberView:
         with auth.sessions.begin() as db:
             return change_member(db, tenant_id, account.id, membership_id, body, request.state.request_id)
+
+    @router.get("/tenants/{tenant_id}/members")
+    def members(
+        tenant_id: UUID,
+        account: Identity,
+        q: Annotated[str, Query(max_length=320)] = "",
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        department_id: UUID | None = None,
+    ) -> MemberDirectory:
+        with auth.sessions() as db:
+            return list_members(db, tenant_id, account.id, q, cursor, limit, department_id)
+
+    @router.post("/tenants/{tenant_id}/members/{membership_id}/transfer-admin")
+    def handoff(tenant_id: UUID, membership_id: UUID, account: Identity, request: Request) -> MemberView:
+        with auth.sessions.begin() as db:
+            return transfer_admin(db, tenant_id, account.id, membership_id, request.state.request_id)
 
     @router.post("/tenants/{tenant_id}/memberships/me/leave")
     def leave_tenant(tenant_id: UUID, account: Identity, request: Request) -> MemberView:

@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..auth.recovery import RecoveryMail
@@ -17,7 +17,7 @@ from ..errors import ApiError
 from ..models import PasswordIdentity
 from .context import DepartmentView
 from .management import audit, checked_departments, get_tenant, require_member
-from .models import Department, Invitation, InvitationDepartment, MemberDepartment, Membership, Tenant
+from .models import Department, Invitation, InvitationDepartment, InvitationResend, MemberDepartment, Membership, Tenant
 
 INVITATION_TTL = timedelta(days=7)
 INVITATION_PERMISSION = "tenant.invitations.manage"
@@ -41,6 +41,16 @@ class InvitationView(BaseModel):
     delivery: Literal["pending", "sent", "failed"]
     status: Literal["pending", "accepted", "revoked", "expired"]
     membership_id: UUID | None = None
+
+
+class ManagedInvitation(InvitationView):
+    email: str
+
+
+class ManagedInvitations(BaseModel):
+    tenant_name: str
+    items: list[ManagedInvitation]
+    next_cursor: UUID | None
 
 
 def missing_invitation() -> ApiError:
@@ -159,6 +169,23 @@ class Invitations:
             )
             return [view(db, invitation, tenant) for invitation, tenant in rows]
 
+    def for_manager(self, actor: Account, tenant_id: UUID, cursor: UUID | None, limit: int) -> ManagedInvitations:
+        with self.sessions() as db:
+            tenant = get_tenant(db, tenant_id, lock=False)
+            require_member(db, tenant, actor.id, INVITATION_PERMISSION)
+            statement = select(Invitation).where(Invitation.tenant_id == tenant.id, Invitation.role == "employee")
+            if cursor:
+                statement = statement.where(Invitation.id > cursor)
+            rows = db.scalars(statement.order_by(Invitation.id).limit(limit + 1)).all()
+            return ManagedInvitations(
+                tenant_name=tenant.name,
+                items=[
+                    ManagedInvitation(**view(db, invite, tenant).model_dump(), email=invite.email)
+                    for invite in rows[:limit]
+                ],
+                next_cursor=rows[limit - 1].id if len(rows) > limit else None,
+            )
+
     def preview(self, account: Account, code: str) -> InvitationView:
         with self.sessions() as db:
             invite = db.scalar(select(Invitation).where(Invitation.code_digest == digest(code)))
@@ -229,12 +256,59 @@ class Invitations:
             invite = db.get_one(Invitation, invite_id)
             return view(db, invite, get_tenant(db, invite.tenant_id, lock=False))
 
+    def prepare_resend(
+        self,
+        db: Session,
+        tenant: Tenant,
+        invite: Invitation,
+        actor_id: UUID,
+        actor_role: str,
+        key: str,
+        request_id: str,
+    ) -> str | None:
+        if db.get(InvitationResend, (invite.id, key)) is not None:
+            return None
+        if invite.membership_id is not None or invite.revoked_at is not None or tenant.status != "active":
+            raise ApiError(409, "invitation_cannot_resend", "This invitation cannot be resent")
+        if self.mail is None:
+            raise ApiError(503, "invitation_mail_unavailable", "Invitation mail is temporarily unavailable")
+        if any(not department.active for department in invitation_departments(db, invite)):
+            raise ApiError(409, "department_unavailable", "An invited department is no longer available")
+        now = datetime.now(UTC)
+        last_resend = db.scalar(
+            select(func.max(InvitationResend.requested_at)).where(
+                InvitationResend.invitation_id == invite.id,
+            )
+        )
+        if invite.delivery == "pending" and now - (last_resend or invite.created_at) < timedelta(seconds=30):
+            raise ApiError(409, "invitation_sending", "Mail delivery is running. Refresh and try again shortly.")
+        code = token_urlsafe(32)
+        invite.code_digest, invite.expires_at, invite.delivery = digest(code), now + INVITATION_TTL, "pending"
+        db.add(InvitationResend(invitation_id=invite.id, request_key=key, requested_at=now))
+        audit(db, tenant.id, actor_id, actor_role, "invitation.resent", invite.id, request_id)
+        return code
+
+    def resend_employee(
+        self, actor: Account, tenant_id: UUID, invite_id: UUID, key: str, request_id: str
+    ) -> InvitationView:
+        with self.sessions.begin() as db:
+            tenant = get_tenant(db, tenant_id, lock=True)
+            manager = require_member(db, tenant, actor.id, INVITATION_PERMISSION)
+            invite = db.get(Invitation, invite_id, with_for_update=True)
+            if invite is None or invite.tenant_id != tenant.id or invite.role != "employee":
+                raise missing_invitation()
+            code = self.prepare_resend(db, tenant, invite, actor.id, manager.role, key, request_id)
+            if code is None:
+                return view(db, invite, tenant)
+            email = invite.email
+        return self.send(invite_id, email, code)
+
     def revoke(self, actor: Account, tenant_id: UUID, invite_id: UUID, request_id: str) -> InvitationView:
         with self.sessions.begin() as db:
             tenant = get_tenant(db, tenant_id, lock=True)
             manager = require_member(db, tenant, actor.id, INVITATION_PERMISSION)
             invite = db.get(Invitation, invite_id, with_for_update=True)
-            if invite is None or invite.tenant_id != tenant_id:
+            if invite is None or invite.tenant_id != tenant_id or invite.role != "employee":
                 raise missing_invitation()
             if invite.membership_id is not None:
                 raise ApiError(409, "invitation_accepted", "The invitation was already accepted")
