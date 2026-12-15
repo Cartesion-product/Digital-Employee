@@ -15,6 +15,7 @@ function bridge() {
     session: vi.fn().mockResolvedValue(signedOut),
     context: vi.fn(),
     openJoin: vi.fn().mockResolvedValue(undefined),
+    openEnterprise: vi.fn().mockResolvedValue(undefined),
     signIn: vi.fn().mockResolvedValue(account),
     signOut: vi.fn().mockResolvedValue({ revoked: true }),
     cancel: vi.fn().mockResolvedValue(undefined),
@@ -38,9 +39,9 @@ it('shows the signed-in account and enterprise departments in settings', async (
       tenant_id: 'tenant',
       tenant_name: '甲企业',
       status: 'active',
-      role: 'employee',
+      role: 'admin',
       departments: [{ id: 'sales', name: '销售部' }],
-      permissions: ['catalog.read'],
+      permissions: ['catalog.read', 'tenant.departments.manage'],
       billing_department_id: 'sales'
     }]
   })
@@ -54,16 +55,18 @@ it('shows the signed-in account and enterprise departments in settings', async (
   native.session.mockResolvedValue({ account, needsAuthorization: false, workspace: 'ready' })
   fireEvent.click(startup)
   expect(await screen.findByText(account.email)).toBeTruthy()
-  expect(await screen.findByText('甲企业 · 员工')).toBeTruthy()
+  expect(await screen.findByText('甲企业 · 企业管理员')).toBeTruthy()
   expect(screen.getByText('销售部')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '接受企业邀请' }))
   expect(native.openJoin).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: '企业管理' }))
+  expect(native.openEnterprise).toHaveBeenCalledTimes(1)
   expect(native.signIn).toHaveBeenCalledTimes(1)
 
   const settings = screen.getByRole('region', { name: '数字员工账号' })
   fireEvent.click(within(settings).getByRole('button', { name: '退出数字员工账号' }))
   expect(await screen.findByRole('button', { name: '在浏览器中登录' })).toBeTruthy()
-  expect(screen.queryByText('甲企业 · 员工')).toBeNull()
+  expect(screen.queryByText('甲企业 · 企业管理员')).toBeNull()
   expect(native.signOut).toHaveBeenCalledTimes(1)
 })
 

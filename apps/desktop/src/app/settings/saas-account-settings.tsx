@@ -125,6 +125,17 @@ function AccountSpaces({ controller }: { controller: Controller }) {
                 {membership.departments.map(department => department.name).join('、')}
               </p>
             )}
+            {membership.permissions.includes('tenant.departments.manage') && (
+              <Button
+                onClick={() => {
+                  setJoinError(false)
+                  void controller.openEnterprise().catch(() => setJoinError(true))
+                }}
+                variant="outline"
+              >
+                企业管理
+              </Button>
+            )}
           </div>
         ))
       )}
@@ -137,7 +148,7 @@ function AccountSpaces({ controller }: { controller: Controller }) {
       >
         接受企业邀请
       </Button>
-      {joinError && <p className="text-sm text-muted-foreground" role="status">无法打开邀请页，请重试。</p>}
+      {joinError && <p className="text-sm text-muted-foreground" role="status">无法打开企业页面，请重试。</p>}
     </section>
   )
 }

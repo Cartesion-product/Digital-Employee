@@ -36,15 +36,18 @@ OPERATION_ERRORS = {
 }
 
 
-def shell(title: str, content: str, status: int = 200) -> HTMLResponse:
+def shell(title: str, content: str, status: int = 200, *, navigation: str | None = None) -> HTMLResponse:
+    if navigation is None:
+        navigation = (
+            '<a class="brand" href="/ops">Hermes 运营</a>'
+            '<nav aria-label="主导航"><a href="/ops/tenants">企业</a><a href="/ops/users">账号</a>'
+            '<a href="/ops/audit">审计</a><a href="/account">我的账号</a></nav>'
+        )
     return HTMLResponse(
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<title>{title} · Hermes</title><link rel="stylesheet" href="/ops/style.css">'
-        '</head><body><header><a class="brand" href="/ops">Hermes 运营</a>'
-        '<nav aria-label="主导航"><a href="/ops/tenants">企业</a><a href="/ops/users">账号</a>'
-        '<a href="/ops/audit">审计</a><a href="/account">我的账号</a></nav>'
-        f"</header><main><h1>{title}</h1>{content}</main></body></html>",
+        f"</head><body><header>{navigation}</header><main><h1>{title}</h1>{content}</main></body></html>",
         status_code=status,
         headers=HEADERS,
     )

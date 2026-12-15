@@ -381,6 +381,14 @@ export function registerSaaSAccount(
       assertSaaSWorkspaceAccess()
       await shell.openExternal(new URL('/join', origin()).toString())
     },
+    openEnterprise: async () => {
+      const scope = await context()
+      const membership = scope.memberships.find(item => item.permissions.includes('tenant.departments.manage'))
+      if (!membership) {
+        throw new Error('Enterprise administration is unavailable for this account')
+      }
+      await shell.openExternal(new URL('/enterprise/' + encodeURIComponent(membership.tenant_id), origin()).toString())
+    },
     openWorkspace,
     signIn,
     cancel: () => pending?.abort(),

@@ -93,6 +93,8 @@
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
 | M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/revoke`、`POST T/memberships/me/leave` | 邀请、撤回和主动退出。变更后刷新上下文，下一次企业调用按新权限处理 |
 
+**部门层级与停用**　M07a 复用现有部门表。写入持有企业行锁，验证同企业上级、同级名称与无循环层级。停用前须迁移有效成员及有效子部门，并撤回未过期待接受的邀请。部门变更与审计同事务。成员上下文继续只返回有效部门，改名后刷新即可看到新名称。
+
 ## 4. 模板发布与连接器 · M09 至 M13
 
 | 对象 | 数据与状态 | 建议接口 |

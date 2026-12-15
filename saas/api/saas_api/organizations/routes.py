@@ -14,6 +14,15 @@ from ..auth.schemas import Account
 from ..auth.service import AuthService
 from ..errors import ApiError
 from .context import AccountContext, read_context
+from .departments import (
+    DepartmentChange,
+    DepartmentDirectory,
+    DepartmentRow,
+    NewDepartment,
+    change_department,
+    create_department,
+    department_directory,
+)
 from .invitations import InvitationCode, Invitations, InvitationView, InviteEmployee
 from .management import (
     AuditView,
@@ -169,5 +178,26 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
     ) -> list[AuditView]:
         with auth.sessions() as db:
             return tenant_audit(db, tenant_id, account.id, limit)
+
+    @router.get("/tenants/{tenant_id}/departments")
+    def departments(tenant_id: UUID, account: Identity) -> DepartmentDirectory:
+        with auth.sessions() as db:
+            return department_directory(db, tenant_id, account.id)
+
+    @router.post("/tenants/{tenant_id}/departments", status_code=201)
+    def add_department(tenant_id: UUID, body: NewDepartment, account: Identity, request: Request) -> DepartmentRow:
+        with auth.sessions.begin() as db:
+            return create_department(db, tenant_id, account.id, body, request.state.request_id)
+
+    @router.patch("/tenants/{tenant_id}/departments/{department_id}")
+    def edit_department(
+        tenant_id: UUID,
+        department_id: UUID,
+        body: DepartmentChange,
+        account: Identity,
+        request: Request,
+    ) -> DepartmentRow:
+        with auth.sessions.begin() as db:
+            return change_department(db, tenant_id, account.id, department_id, body, request.state.request_id)
 
     return router

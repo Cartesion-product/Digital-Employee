@@ -125,7 +125,8 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   return {
     state, read, signIn, cancel, signOut, openWorkspace,
     context: () => bridge.context(),
-    openJoin: () => bridge.openJoin()
+    openJoin: () => bridge.openJoin(),
+    openEnterprise: () => bridge.openEnterprise()
   }
 }
 

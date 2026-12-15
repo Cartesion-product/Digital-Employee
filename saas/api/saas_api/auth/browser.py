@@ -169,8 +169,12 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             )
         scopes = f"<p>{escape(account.email)}</p><p>个人空间</p>{enterprise}"
         operations = '<a href="/ops">平台运营</a>' if "platform.tenants.manage" in context.platform_permissions else ""
+        management = "".join(
+            f'<a href="/enterprise/{membership.tenant_id}">企业管理</a>'
+            for membership in context.memberships if "tenant.departments.manage" in membership.permissions
+        )
         return show(request, "你的账号", "/account/logout", scopes, "退出登录",
-                    f'<nav><a href="/join">接受企业邀请</a>{operations}</nav>')
+                    f'<nav><a href="/join">接受企业邀请</a>{operations}{management}</nav>')
 
     @router.get("/account/login")
     def login_page(request: Request):

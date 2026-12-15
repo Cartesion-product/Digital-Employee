@@ -37,6 +37,7 @@ export interface SaaSAccountBridge {
   session: () => Promise<SaaSSession>
   context: () => Promise<SaaSAccountContext>
   openJoin: () => Promise<void>
+  openEnterprise: () => Promise<void>
   signIn: () => Promise<SaaSAccount>
   cancel: () => Promise<void>
   openWorkspace: (decision?: 'adopt' | 'separate' | 'guest') => Promise<void>

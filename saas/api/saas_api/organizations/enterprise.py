@@ -1,0 +1,161 @@
+"""Same-origin administration for enterprise departments."""
+
+from html import escape
+from secrets import token_urlsafe
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
+
+from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, field, form, parsed, posted
+from ..auth.service import AuthService
+from ..errors import ApiError
+from .departments import (
+    DepartmentChange,
+    DepartmentRow,
+    NewDepartment,
+    change_department,
+    create_department,
+    department_directory,
+)
+from .portal import shell
+
+DEPARTMENT_ERRORS = {
+    "department_cycle": "该调整会形成循环层级，请选择其他上级部门。",
+    "department_in_use": "请先迁移现有成员或子部门，并撤回该部门的待处理邀请。",
+    "department_name_exists": "同一上级部门下已有此名称。",
+    "invalid_parent_department": "请选择本企业仍在使用的上级部门。",
+    "tenant_permission_denied": "当前账号没有管理此企业的权限。",
+    "tenant_not_found": "找不到该企业。",
+    "invalid_browser_request": "表单已失效，请重新打开页面。",
+}
+
+
+def department_path(tenant_id: UUID) -> str:
+    return f"/enterprise/{tenant_id}/departments"
+
+
+def enterprise_page(tenant_id: UUID, title: str, content: str, status: int = 200):
+    path = department_path(tenant_id)
+    navigation = (
+        f'<a class="brand" href="{path}">Hermes 企业管理</a>'
+        f'<nav aria-label="主导航"><a href="{path}">部门</a><a href="/account">我的账号</a></nav>'
+    )
+    return shell(title, content, status, navigation=navigation)
+
+
+def department_problem(tenant_id: UUID, exc: ApiError):
+    if exc.status == 401:
+        return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
+    message = DEPARTMENT_ERRORS.get(exc.code, "操作未完成，请检查填写内容后重试。")
+    return enterprise_page(
+        tenant_id,
+        "请求未完成",
+        f'<p role="alert">{message}</p><p><a href="{department_path(tenant_id)}">返回部门</a></p>',
+        exc.status,
+    )
+
+
+def parent_field(departments: list[DepartmentRow], *, selected: UUID | None = None, editing: UUID | None = None):
+    current = " selected" if selected is None else ""
+    choices = f'<option value=""{current}>无上级部门</option>'
+    for department in departments:
+        if department.id != editing and (department.active or department.id == selected):
+            current = " selected" if department.id == selected else ""
+            choices += f'<option value="{department.id}"{current}>{escape(department.name)}</option>'
+    return f'<label>上级部门<select name="parent_id">{choices}</select></label>'
+
+
+def department_table(tenant_id: UUID, departments: list[DepartmentRow], csrf: str) -> str:
+    if not departments:
+        return '<p class="quiet">尚未创建部门。</p>'
+    by_id = {dept.id: dept.name for dept in departments}
+    rows = []
+    for dept in departments:
+        parent = by_id.get(dept.parent_id, "—")
+        state = "正常" if dept.active else "已停用"
+        label = "停用部门" if dept.active else "恢复部门"
+        path = f"{department_path(tenant_id)}/{dept.id}"
+        edit = form(
+            path,
+            csrf,
+            field("name", "部门名称", value=dept.name)
+            + parent_field(departments, selected=dept.parent_id, editing=dept.id),
+            "保存部门",
+        )
+        change = form(path, csrf, field("active", "", "hidden", "false" if dept.active else "true"), label)
+        rows.append(
+            f"<tr><td>{escape(dept.name)}</td><td>{escape(parent)}</td><td>{state}</td>"
+            f"<td>{dept.member_count}</td><td>{dept.pending_invitation_count}</td>"
+            f"<td><details><summary>编辑</summary>{edit}{change}</details></td></tr>"
+        )
+    return (
+        '<div class="table-wrap"><table><thead><tr><th scope="col">部门</th><th scope="col">上级部门</th>'
+        '<th scope="col">状态</th><th scope="col">有效成员</th><th scope="col">待处理邀请</th><th scope="col">操作</th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def enterprise_routes(auth: AuthService) -> APIRouter:
+    router = APIRouter(prefix="/enterprise", include_in_schema=False)
+
+    def account(request: Request):
+        return auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+
+    @router.get("/{tenant_id}")
+    def home(tenant_id: UUID):
+        return RedirectResponse(department_path(tenant_id), status_code=303, headers=HEADERS)
+
+    @router.get("/{tenant_id}/departments")
+    def departments(request: Request, tenant_id: UUID):
+        try:
+            actor = account(request)
+            with auth.sessions() as db:
+                directory = department_directory(db, tenant_id, actor.id)
+        except ApiError as exc:
+            return department_problem(tenant_id, exc)
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        table = department_table(tenant_id, directory.departments, csrf)
+        create = form(
+            department_path(tenant_id),
+            csrf,
+            field("name", "部门名称") + parent_field(directory.departments),
+            "创建部门",
+        )
+        response = enterprise_page(
+            tenant_id,
+            f"{escape(directory.tenant_name)} · 部门",
+            f'<div class="columns"><section aria-label="部门列表">{table}</section>'
+            f'<section class="panel"><h2>新建部门</h2>{create}</section></div>',
+        )
+        browser_cookie(response, request, csrf)
+        return response
+
+    def save(request: Request, tenant_id: UUID, department_id: UUID | None, values: dict[str, str]):
+        actor = account(request)
+        if values.get("parent_id") == "":
+            values["parent_id"] = None
+        with auth.sessions.begin() as db:
+            if department_id is None:
+                create_department(db, tenant_id, actor.id, parsed(NewDepartment, values), request.state.request_id)
+            else:
+                change_department(
+                    db,
+                    tenant_id,
+                    actor.id,
+                    department_id,
+                    parsed(DepartmentChange, values),
+                    request.state.request_id,
+                )
+        return RedirectResponse(department_path(tenant_id), status_code=303, headers=HEADERS)
+
+    @router.post("/{tenant_id}/departments")
+    @router.post("/{tenant_id}/departments/{department_id}")
+    async def save_department(request: Request, tenant_id: UUID, department_id: UUID | None = None):
+        try:
+            return await run_in_threadpool(save, request, tenant_id, department_id, await posted(request))
+        except ApiError as exc:
+            return department_problem(tenant_id, exc)
+
+    return router
