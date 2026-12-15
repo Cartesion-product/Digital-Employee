@@ -18,6 +18,8 @@ from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
 from .organizations.invitations import Invitations
 from .organizations.join import invitation_routes
+from .organizations.platform import PlatformTenants
+from .organizations.portal import portal_routes
 from .organizations.routes import organization_routes
 
 
@@ -33,8 +35,10 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes(auth, desktop))
     app.include_router(browser_routes(auth, desktop))
     invitations = Invitations(auth, RecoveryMail.from_env())
-    app.include_router(organization_routes(auth, invitations))
+    tenants = PlatformTenants(auth, invitations)
+    app.include_router(organization_routes(auth, invitations, tenants))
     app.include_router(invitation_routes(auth, invitations))
+    app.include_router(portal_routes(auth, tenants))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:

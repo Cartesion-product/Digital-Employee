@@ -48,7 +48,9 @@ class AuditView(BaseModel):
     occurred_at: datetime
 
 
-def audit(db: Session, tenant_id: UUID, actor_id: UUID, role: str, action: str, target_id: UUID, request_id: str):
+def audit(
+    db: Session, tenant_id: UUID | None, actor_id: UUID, role: str, action: str, target_id: UUID, request_id: str
+):
     db.add(
         AuditEvent(
             id=uuid4(),
@@ -194,14 +196,18 @@ def change_tenant_status(
     change: TenantStatus,
     request_id: str,
 ) -> TenantStatus:
-    if db.get(PlatformRole, (actor_id, "operator")) is None:
-        raise ApiError(403, "platform_permission_denied", "Platform operator permission is required")
+    require_operator(db, actor_id)
     tenant = get_tenant(db, tenant_id, lock=True)
     if tenant.status != change.status:
         tenant.status = change.status
         action = "tenant.suspended" if change.status == "suspended" else "tenant.resumed"
         audit(db, tenant_id, actor_id, "operator", action, tenant_id, request_id)
     return change
+
+
+def require_operator(db: Session, user_id: UUID) -> None:
+    if db.get(PlatformRole, (user_id, "operator")) is None:
+        raise ApiError(403, "platform_permission_denied", "Platform operator permission is required")
 
 
 def tenant_audit(db: Session, tenant_id: UUID, actor_id: UUID, limit: int) -> list[AuditView]:

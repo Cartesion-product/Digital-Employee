@@ -47,6 +47,38 @@ def missing_invitation() -> ApiError:
     return ApiError(404, "invitation_not_found", "Invitation not found")
 
 
+def create_invitation(
+    db: Session,
+    tenant_id: UUID,
+    actor_id: UUID,
+    actor_role: str,
+    email: str,
+    role: str,
+    key: str,
+    request_id: str,
+    departments: tuple[UUID, ...] = (),
+) -> tuple[Invitation, str]:
+    code = token_urlsafe(32)
+    invite = Invitation(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        created_by=actor_id,
+        email=email,
+        role=role,
+        code_digest=digest(code),
+        request_key=key,
+        expires_at=datetime.now(UTC) + INVITATION_TTL,
+    )
+    db.add(invite)
+    db.flush()
+    db.add_all(
+        InvitationDepartment(tenant_id=tenant_id, invitation_id=invite.id, department_id=department_id)
+        for department_id in departments
+    )
+    audit(db, tenant_id, actor_id, actor_role, "invitation.created", invite.id, request_id)
+    return invite, code
+
+
 def invitation_departments(db: Session, invitation: Invitation) -> list[Department]:
     return list(
         db.scalars(
@@ -159,29 +191,18 @@ class Invitations:
             if self.mail is None:
                 raise ApiError(503, "invitation_mail_unavailable", "Invitation mail is temporarily unavailable")
             departments = checked_departments(db, tenant_id, payload.department_ids)
-            code = token_urlsafe(32)
-            invite_id = uuid4()
-            invite = Invitation(
-                id=invite_id,
-                tenant_id=tenant_id,
-                created_by=actor.id,
-                email=payload.email,
-                role="employee",
-                code_digest=digest(code),
-                request_key=key,
-                expires_at=datetime.now(UTC) + INVITATION_TTL,
+            invite, code = create_invitation(
+                db,
+                tenant_id,
+                actor.id,
+                manager.role,
+                payload.email,
+                "employee",
+                key,
+                request_id,
+                tuple(departments),
             )
-            db.add(invite)
-            db.flush()
-            db.add_all(
-                InvitationDepartment(
-                    tenant_id=tenant_id,
-                    invitation_id=invite_id,
-                    department_id=department_id,
-                )
-                for department_id in departments
-            )
-            audit(db, tenant_id, actor.id, manager.role, "invitation.created", invite_id, request_id)
+            invite_id = invite.id
         return self.send(invite_id, payload.email, code)
 
     def send(self, invite_id: UUID, email: str, code: str) -> InvitationView:

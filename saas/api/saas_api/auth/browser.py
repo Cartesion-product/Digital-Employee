@@ -167,12 +167,14 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 + (f"<p>部门：{departments}</p>" if departments else "")
             )
         scopes = f"<p>{escape(account.email)}</p><p>个人空间</p>{enterprise}"
+        operations = '<a href="/ops">平台运营</a>' if "platform.tenants.manage" in context.platform_permissions else ""
         return show(request, "你的账号", "/account/logout", scopes, "退出登录",
-                    '<nav><a href="/join">接受企业邀请</a></nav>')
+                    f'<nav><a href="/join">接受企业邀请</a>{operations}</nav>')
 
     @router.get("/account/login")
     def login_page(request: Request):
-        return show(request, "登录", "/account/login", email + password, "登录",
+        destination = field("next", "", "hidden", "ops") if request.query_params.get("next") == "ops" else ""
+        return show(request, "登录", "/account/login", email + password + destination, "登录",
                     '<nav><a href="/account/register">注册</a><a href="/account/recover">忘记密码</a></nav>')
 
     @router.get("/account/register")
@@ -217,7 +219,8 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 credentials = parsed(Credentials, values)
                 login_limit(auth, request, credentials.email)
                 tokens = auth.login(credentials, client="web")
-                response = RedirectResponse("/account", status_code=303, headers=HEADERS)
+                destination = "/ops/tenants" if values.get("next") == "ops" else "/account"
+                response = RedirectResponse(destination, status_code=303, headers=HEADERS)
                 response.set_cookie(SESSION_COOKIE, tokens.access_token, httponly=True,
                                     secure=request.url.scheme == "https", samesite="lax", max_age=900)
                 return response

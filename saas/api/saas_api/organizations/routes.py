@@ -25,9 +25,10 @@ from .management import (
     leave,
     tenant_audit,
 )
+from .platform import OpenTenant, PlatformTenants, TenantDetail, TenantPage
 
 
-def organization_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
+def organization_routes(auth: AuthService, invitations: Invitations, tenants: PlatformTenants) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["organizations"])
 
     def account_for(
@@ -103,6 +104,28 @@ def organization_routes(auth: AuthService, invitations: Invitations) -> APIRoute
     def update_tenant(tenant_id: UUID, body: TenantStatus, account: Identity, request: Request) -> TenantStatus:
         with auth.sessions.begin() as db:
             return change_tenant_status(db, tenant_id, account.id, body, request.state.request_id)
+
+    @router.get("/ops/tenants")
+    def list_tenants(
+        account: Identity,
+        q: Annotated[str, Query(max_length=160)] = "",
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> TenantPage:
+        return tenants.list(account.id, q, cursor, limit)
+
+    @router.get("/ops/tenants/{tenant_id}")
+    def get_tenant_detail(tenant_id: UUID, account: Identity) -> TenantDetail:
+        return tenants.detail(account.id, tenant_id)
+
+    @router.post("/ops/tenants", status_code=201)
+    def open_tenant(
+        account: Identity,
+        body: OpenTenant,
+        request: Request,
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")],
+    ) -> TenantDetail:
+        return tenants.open(account, body, key, request.state.request_id)
 
     @router.get("/tenants/{tenant_id}/audit")
     def list_audit(

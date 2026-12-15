@@ -162,10 +162,27 @@ class AuditEvent(Base):
     __table_args__ = (Index("ix_audit_events_tenant_time", "tenant_id", "occurred_at", "id"),)
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id"))
     actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     actor_role: Mapped[str] = mapped_column(String(24))
     action: Mapped[str] = mapped_column(String(48))
     object_id: Mapped[UUID] = mapped_column(Uuid)
     request_id: Mapped[str] = mapped_column(String(32))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TenantProvision(Base):
+    __tablename__ = "tenant_provisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("tenant_id", "invitation_id"),
+            ("invitations.tenant_id", "invitations.id"),
+            name="fk_tenant_provisions_invitation",
+        ),
+    )
+
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), unique=True)
+    initial_name: Mapped[str] = mapped_column(String(160))
+    invitation_id: Mapped[UUID] = mapped_column(Uuid)

@@ -75,6 +75,8 @@
 
 **邮件重试**　创建员工邀请要求 `Idempotency-Key`，相同内容的重试返回原邀请。SMTP 投递在事务提交后进行，`delivery` 区分待发送、已发送和失败。当前可撤销失败邀请并用新业务键创建。运营重发与邮件状态页面在 M06 接续。
 
+**运营开通**　迁移 `0006_tenant_provision` 保存运营人员与业务键对应的开通结果。创建租户、首位管理员邀请和审计在同一事务提交。相同业务键与相同表单重试返回原租户，变更表单返回 409。创建完成后按原有邮件机制发送邀请。首位运营角色仅由服务器交互命令初始化，需核对现有账号口令并留下审计记录。
+
 ### 接口划分
 
 以下路径均相对 `/api/v1`。`T` 仅为本表和后续表中的 `/tenants/{tenant_id}` 路径缩写。
@@ -83,7 +85,8 @@
 | --- | --- | --- |
 | M05 | `GET /context`、`GET /invitations`、`POST /invitations/preview`、`POST /invitations/{id}/accept` | 当前用户、可用空间和本人邀请。验证邮箱归属、过期、撤销、重复接受和并发接受 |
 | M05 | `POST T/invitations`、`POST T/invitations/{id}/revoke`、`PATCH T/members/{id}`、`POST T/memberships/me/leave`、`GET T/audit`、`PATCH /ops/tenants/{id}` | 企业管理员管理本企业成员与邀请，员工可退出，运营可停用或恢复企业。写入和审计同事务 |
-| M06 | `GET/POST /ops/tenants`、`GET/PATCH /ops/tenants/{id}`、`POST /ops/tenants/{id}/admin-invitations` | 租户与首位管理员。重复提交只产生一个租户，邮件失败可重试 |
+| M06a | `GET/POST /ops/tenants`、`GET/PATCH /ops/tenants/{id}` | 搜索、开通及邀请首位管理员、企业详情、停用和恢复。重复提交返回同一租户 |
+| M06b | `POST /ops/tenants/{id}/admin-invitations` | 根据邀请状态重发并处理邮件失败 |
 | M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
 | M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/revoke`、`POST T/memberships/me/leave` | 邀请、撤回和主动退出。变更后刷新上下文，下一次企业调用按新权限处理 |
