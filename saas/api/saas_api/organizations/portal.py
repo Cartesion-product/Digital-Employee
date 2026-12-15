@@ -7,12 +7,13 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, field, form, parsed, posted
 from ..auth.service import AuthService
 from ..errors import ApiError
+from .console import badge, empty, icon, metrics, shell
 from .management import TenantStatus, change_tenant_status
 from .platform import OpenTenant, PlatformTenants
 from .platform_accounts import UserStatus, change_user_status, list_users, platform_audit
@@ -34,23 +35,6 @@ OPERATION_ERRORS = {
     "operator_protected": "运营账号不能在此处停用。",
     "user_not_found": "找不到此账号。",
 }
-
-
-def shell(title: str, content: str, status: int = 200, *, navigation: str | None = None) -> HTMLResponse:
-    if navigation is None:
-        navigation = (
-            '<a class="brand" href="/ops">Hermes 运营</a>'
-            '<nav aria-label="主导航"><a href="/ops/tenants">企业</a><a href="/ops/users">账号</a>'
-            '<a href="/ops/audit">审计</a><a href="/account">我的账号</a></nav>'
-        )
-    return HTMLResponse(
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<title>{title} · Hermes</title><link rel="stylesheet" href="/ops/style.css">'
-        f"</head><body><header>{navigation}</header><main><h1>{title}</h1>{content}</main></body></html>",
-        status_code=status,
-        headers=HEADERS,
-    )
 
 
 def problem(exc: ApiError):
@@ -88,28 +72,42 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
     @router.get("/tenants")
     def index(request: Request, q: str = "", cursor: UUID | None = None):
         try:
-            items = tenants.list(account(request).id, q.strip()[:160], cursor, 50)
+            actor = account(request)
+            items = tenants.list(actor.id, q.strip()[:160], cursor, 50)
+            overview = tenants.overview(actor.id, items)
         except ApiError as exc:
             return problem(exc)
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
-        rows = "".join(
-            f'<tr><td><a href="{TENANTS}/{item.id}">{escape(item.name)}</a></td>'
-            f'<td><span class="state">{LABELS[item.status]}</span></td>'
-            f"<td>{item.created_at:%Y-%m-%d}</td></tr>"
-            for item in items.items
-        )
+        rows = ""
+        for item in items.items:
+            invitation = overview.invitations.get(item.id)
+            invite_label = INVITATION_LABELS.get(invitation, DELIVERY_LABELS.get(invitation, "—"))
+            rows += (
+                f'<tr><td><a href="{TENANTS}/{item.id}">{escape(item.name)}</a><code>{item.id}</code></td>'
+                f'<td>{badge(LABELS[item.status], item.status)}</td><td>{invite_label}</td>'
+                f'<td>{item.created_at:%Y-%m-%d}</td><td><a href="{TENANTS}/{item.id}">详情 →</a></td></tr>'
+            )
+        if not rows:
+            message = (
+                empty("tenants", "没有符合条件的企业", "请更换搜索词，或清除筛选条件。")
+                if q or cursor else empty("tenants", "尚未开通企业", "开通企业后，可在这里跟踪管理员邀请和企业状态。")
+            )
+            rows = f'<tr><td colspan="5">{message}</td></tr>'
         table = (
-            '<div class="table-wrap"><table><thead><tr><th scope="col">企业</th>'
-            '<th scope="col">状态</th><th scope="col">创建日期（UTC）</th></tr></thead>'
+            '<div class="table-wrap"><table><thead><tr><th>企业名称与编号</th><th>状态</th>'
+            '<th>管理员邀请</th><th>创建日期（UTC）</th><th>操作</th></tr></thead>'
             f"<tbody>{rows}</tbody></table></div>"
-            if rows
-            else '<p class="quiet">没有符合条件的企业。</p>'
+        )
+        overview_bar = metrics(
+            ("tenants", "企业总数", overview.total), ("active", "正常运营", overview.active),
+            ("pause", "已停用", overview.total - overview.active),
         )
         pagination = more(TENANTS, items.next_cursor, q=q)
+        reset = f'<a href="{TENANTS}">清除筛选</a>' if q or cursor else ""
         search = (
-            f'<form class="search" action="{TENANTS}" method="get"><label>搜索企业'
-            f'<input name="q" value="{escape(q[:160], quote=True)}" maxlength="160"></label>'
-            '<button type="submit">搜索</button></form>'
+            f'<form class="search" action="{TENANTS}" method="get">'
+            f'<input aria-label="搜索企业" placeholder="输入企业名称" name="q" value="{escape(q[:160], quote=True)}" maxlength="160">'
+            f'<button type="submit">搜索</button>{reset}</form>'
         )
         create = form(
             TENANTS,
@@ -120,9 +118,10 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             "开通并邀请",
         )
         response = shell(
-            "企业",
-            f'<div class="columns"><section aria-label="企业列表">{search}{table}{pagination}</section>'
-            f'<section class="panel"><h2>开通企业</h2>{create}</section></div>',
+            "企业管理",
+            overview_bar + f'<div class="columns"><section aria-label="企业列表"><h2>企业列表</h2>{search}{table}{pagination}</section>'
+            f'<section class="panel"><h2>{icon("plus")}开通企业</h2><p>创建企业空间后，系统将向首位管理员发送邀请邮件。</p>{create}</section></div>',
+            active="tenants", description="管理平台上的企业空间、管理员邀请与服务状态。", email=actor.email,
         )
         browser_cookie(response, request, csrf)
         return response
@@ -147,7 +146,8 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
     @router.get("/tenants/{tenant_id}")
     def detail(request: Request, tenant_id: UUID):
         try:
-            tenant = tenants.detail(account(request).id, tenant_id)
+            actor = account(request)
+            tenant = tenants.detail(actor.id, tenant_id)
         except ApiError as exc:
             return problem(exc)
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
@@ -174,11 +174,11 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
         )
         reason = f"<p>停用原因：{escape(tenant.suspension_reason)}</p>" if tenant.suspension_reason else ""
         response = shell(
-            escape(tenant.name),
+            tenant.name,
             f'<p><a href="{TENANTS}">返回企业列表</a> · <a href="{AUDIT}?tenant_id={tenant.id}">查看企业审计</a></p>{info}'
             f'<section class="panel"><h2>首位管理员</h2>{invite}</section>'
             '<section class="panel"><h2>企业状态</h2>'
-            f"<p>停用会暂停本企业的在线权限。成员的个人空间和其他企业可继续使用。</p>{reason}{status}</section>",
+            f"<p>停用会暂停本企业的在线权限。成员的个人空间和其他企业可继续使用。</p>{reason}{status}</section>", active="tenants", email=actor.email,
         )
         browser_cookie(response, request, csrf)
         return response
@@ -241,16 +241,18 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             tenant = escape(user.tenant_name) if user.tenant_name else "个人"
             rows.append(
                 f"<tr><td>{escape(user.email)}<br><code>{user.id}</code></td>"
-                f"<td>{tenant}</td><td>{label}</td><td>{action}</td></tr>"
+                f"<td>{tenant}</td><td>{badge(label, user.status)}</td><td>{action}</td></tr>"
             )
+        if not rows:
+            rows.append('<tr><td colspan="4">' + empty("users", "没有匹配的账号", "请检查邮箱后重试。") + "</td></tr>")
         response = shell(
-            "账号",
+            "账号管理",
             "<p>停用账号会退出该账号的所有 SaaS 会话，并保留企业成员关系和个人数据。</p>"
             f'<form class="search" action="{USERS}"><label>搜索邮箱'
             f'<input name="q" value="{escape(q[:320], quote=True)}" maxlength="320"></label>'
             '<button type="submit">搜索</button></form>'
             '<div class="table-wrap"><table><thead><tr><th>账号</th><th>所属企业</th><th>状态</th><th>操作</th></tr>'
-            f"</thead><tbody>{''.join(rows)}</tbody></table></div>{more(USERS, data.next_cursor, q=q)}",
+            f"</thead><tbody>{''.join(rows)}</tbody></table></div>{more(USERS, data.next_cursor, q=q)}", active="users", email=actor.email,
         )
         browser_cookie(response, request, csrf)
         return response
@@ -291,14 +293,16 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
         rows = "".join(
             f"<tr><td>{event.occurred_at:%Y-%m-%d %H:%M:%S}</td><td>{event.actor_id}</td>"
             f"<td>{escape(event.action)}<br>{escape(event.reason or '')}</td><td>{event.tenant_id or '平台'}</td>"
-            f"<td>{event.object_id}</td><td>{event.request_id}</td></tr>"
+            f"<td>{event.object_id}</td><td>{escape(str(event.request_id))}</td></tr>"
             for event in data.items
         )
+        if not rows:
+            rows = '<tr><td colspan="6">' + empty("audit", "没有匹配的记录", "请检查企业编号和对象编号。") + "</td></tr>"
         return shell(
             "运营审计",
             filters + '<div class="table-wrap"><table><thead><tr><th>时间（UTC）</th><th>操作人</th>'
             "<th>操作与原因</th><th>企业</th><th>对象</th><th>请求编号</th></tr></thead>"
-            f"<tbody>{rows}</tbody></table></div>{more(AUDIT, data.next_cursor, tenant_id=tenant_id, object_id=object_id)}",
+            f"<tbody>{rows}</tbody></table></div>{more(AUDIT, data.next_cursor, tenant_id=tenant_id, object_id=object_id)}", active="audit", email=actor.email,
         )
 
     return router

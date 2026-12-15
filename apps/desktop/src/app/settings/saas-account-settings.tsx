@@ -1,8 +1,15 @@
+import '../../../../../saas/api/saas_api/auth/flight.css'
+
 import { useStore } from '@nanostores/react'
 import { type ReactNode, useEffect } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { ArrowUpRight } from '@/lib/icons'
 import { saasAccountController } from '@/store/saas-account'
+
+import flight from '../../../../../saas/api/saas_api/auth/flight.svg?no-inline'
+import plume from '../../../../../saas/api/saas_api/auth/flight.webp'
+import logo from '../../../../../saas/api/saas_api/auth/zeroth.svg?no-inline'
 
 import { SaaSSpaceSettings } from './saas-space-settings'
 
@@ -16,14 +23,20 @@ const notices = {
 
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
 
-function AccountControls({ controller }: { controller: Controller }) {
+function AccountControls({ controller, startup = false }: { controller: Controller; startup?: boolean }) {
   const { phase, account, notice } = useStore(controller.state)
 
   const busy = phase === 'reading' || phase === 'waiting' || phase === 'signing-out'
 
   return (
     <section aria-label="数字员工账号" className="space-y-3">
-      <h2 className="text-base font-semibold">数字员工账号</h2>
+      {startup ? (
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {account ? '打开工作空间' : phase === 'waiting' ? '等待浏览器授权' : '登录工作空间'}
+        </h1>
+      ) : (
+        <h2 className="text-base font-semibold">数字员工账号</h2>
+      )}
       <p aria-live="polite" className="text-sm text-muted-foreground">
         {account?.email ??
           {
@@ -31,7 +44,7 @@ function AccountControls({ controller }: { controller: Controller }) {
             waiting: '请在系统浏览器中完成授权。',
             reauthorize: '登录已过期，请重新授权。',
             'signing-out': '正在退出…',
-            'signed-out': '登录后可使用个人空间。',
+            'signed-out': startup ? '在浏览器中登录或注册，授权后自动进入工作空间。' : '登录后可使用个人空间。',
             'signed-in': '已登录。',
             unavailable: '暂时无法连接账号服务。'
           }[phase]}
@@ -41,15 +54,16 @@ function AccountControls({ controller }: { controller: Controller }) {
           {notices[notice]}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className={startup ? "grid gap-3 pt-4" : "flex flex-wrap gap-2"}>
         {phase === 'waiting' && (
           <Button onClick={() => void controller.cancel()} variant="outline">
             取消授权
           </Button>
         )}
         {!busy && !account && phase !== 'unavailable' && (
-          <Button onClick={() => void controller.signIn()}>
+          <Button onClick={() => void controller.signIn()} size={startup ? 'touch' : 'default'}>
             {phase === 'reauthorize' ? '重新授权' : '在浏览器中登录'}
+            {startup && <ArrowUpRight aria-hidden />}
           </Button>
         )}
         {!busy && account && <Button onClick={() => void controller.signOut()}>退出数字员工账号</Button>}
@@ -117,9 +131,21 @@ function Startup({ controller, children }: { controller: Controller; children: R
   }
 
   return (
-    <main className="grid min-h-screen place-items-center p-8">
-      <div className="w-full max-w-sm space-y-6">
-        <AccountControls controller={controller} />
+    <main className="zeroth-entry h-screen overflow-auto">
+      <div className="fixed inset-x-0 top-0 z-10 h-9 [-webkit-app-region:drag]" />
+      <div className="signature">
+        <img alt="" src={logo + '#light'} />
+        Zeroth AI
+      </div>
+      <div aria-hidden className="flight">
+        <div className="plume">
+          <img alt="" src={plume} />
+          <img alt="" src={flight} />
+        </div>
+      </div>
+      <div aria-hidden className="edition">DIGITAL WORKSPACE</div>
+      <div className="access space-y-6">
+        <AccountControls controller={controller} startup />
         {account && workspace === 'restart-required' && (
           notice === 'workspace-failed'
             ? <Button onClick={() => void controller.openWorkspace()}>重试打开工作区</Button>

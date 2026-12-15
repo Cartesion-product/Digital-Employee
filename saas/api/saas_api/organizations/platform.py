@@ -11,7 +11,7 @@ from ..auth.schemas import Account, RecoveryRequest
 from ..auth.service import AuthService
 from ..errors import ApiError
 from ..models import User
-from .invitations import Invitations, InvitationView, create_invitation, view
+from .invitations import Invitations, InvitationView, create_invitation, invitation_status, view
 from .management import audit, get_tenant, require_operator
 from .models import Invitation, Membership, Tenant, TenantProvision
 
@@ -43,6 +43,12 @@ def summary(tenant: Tenant) -> TenantSummary:
     return TenantSummary.model_validate(tenant, from_attributes=True)
 
 
+class Overview(BaseModel):
+    total: int
+    active: int
+    invitations: dict[UUID, str]
+
+
 class PlatformTenants:
     def __init__(self, auth: AuthService, invitations: Invitations):
         self.sessions = auth.sessions
@@ -60,6 +66,27 @@ class PlatformTenants:
             return TenantPage(
                 items=[summary(tenant) for tenant in rows[:limit]],
                 next_cursor=rows[limit - 1].id if len(rows) > limit else None,
+            )
+
+    def overview(self, user_id: UUID, page: TenantPage) -> Overview:
+        with self.sessions() as db:
+            require_operator(db, user_id)
+            total, active = db.execute(
+                select(func.count(Tenant.id), func.count(Tenant.id).filter(Tenant.status == "active"))
+            ).one()
+            invitations = db.scalars(
+                select(Invitation)
+                .join(TenantProvision, TenantProvision.invitation_id == Invitation.id)
+                .where(TenantProvision.tenant_id.in_([item.id for item in page.items]))
+            )
+            return Overview(
+                total=total,
+                active=active,
+                invitations={
+                    item.tenant_id: "failed" if item.delivery == "failed" and invitation_status(item) == "pending"
+                    else invitation_status(item)
+                    for item in invitations
+                },
             )
 
     def detail(self, user_id: UUID, tenant_id: UUID) -> TenantDetail:

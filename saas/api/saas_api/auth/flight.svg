@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1800" fill="none">
+  <style>
+    path { animation: stream 9s linear infinite }
+    path:nth-child(even) { animation-duration: 13s }
+    path:nth-child(3n) { animation-duration: 6s }
+    @keyframes stream { to { stroke-dashoffset: var(--end) } }
+    @media (prefers-reduced-motion: reduce) { path { animation: none } }
+  </style>
+  <defs>
+    <linearGradient id="shine"><stop stop-color="#598eff"/><stop offset=".5" stop-color="white"/><stop offset="1" stop-color="#ffe6ce"/></linearGradient>
+    <g id="feather" stroke="url(#shine)" stroke-linecap="round" stroke-dasharray="1 198 3 120 1 127">
+      <path d="M-70 1660 C600 1310 230 590 1230 594" stroke-width="4" stroke-dashoffset="0" style="--end:-1800"/>
+      <path d="M-110 1710 C730 1420 60 510 1190 553" stroke-width="7" stroke-dashoffset="67" style="--end:-1733"/>
+      <path d="M382 1346 C617 302 1350 920 2090 103" stroke-width="4" stroke-dashoffset="134" style="--end:-1666"/>
+      <path d="M405 1355 C638 196 1395 851 2170 77" stroke-width="6" stroke-dashoffset="201" style="--end:-1599"/>
+      <path d="M434 1330 C730 369 1428 1107 2051 349" stroke-width="5" stroke-dashoffset="268" style="--end:-1532"/>
+      <path d="M385 1355 C888 476 1398 1318 1907 637" stroke-width="6" stroke-dashoffset="335" style="--end:-1465"/>
+      <path d="M370 1388 C983 623 1227 1507 1702 894" stroke-width="4" stroke-dashoffset="402" style="--end:-1398"/>
+      <path d="M206 1500 C912 722 1146 1620 1463 1120" stroke-width="7" stroke-dashoffset="469" style="--end:-1331"/>
+      <path d="M-112 1747 C530 1458 582 985 1230 1316" stroke-width="4" stroke-dashoffset="536" style="--end:-1264"/>
+      <path d="M-15 1560 C578 1284 296 438 1580 473" stroke-width="6" stroke-dashoffset="603" style="--end:-1197"/>
+      <path d="M-80 1670 C703 1384 267 167 1715 433" stroke-width="3" stroke-dashoffset="670" style="--end:-1130"/>
+    </g>
+  </defs>
+  <use href="#feather"/><use href="#feather" transform="translate(48 18)" opacity=".5"/>
+  <use href="#feather" transform="translate(-23 -35)" opacity=".75"/>
+</svg>

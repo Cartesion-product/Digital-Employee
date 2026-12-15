@@ -107,7 +107,7 @@ def invitation_departments(db: Session, invitation: Invitation) -> list[Departme
     )
 
 
-def view(db: Session, invitation: Invitation, tenant: Tenant) -> InvitationView:
+def invitation_status(invitation: Invitation) -> Literal["pending", "accepted", "revoked", "expired"]:
     if invitation.membership_id:
         status = "accepted"
     elif invitation.revoked_at:
@@ -116,6 +116,10 @@ def view(db: Session, invitation: Invitation, tenant: Tenant) -> InvitationView:
         status = "expired"
     else:
         status = "pending"
+    return status
+
+
+def view(db: Session, invitation: Invitation, tenant: Tenant) -> InvitationView:
     return InvitationView(
         id=invitation.id,
         tenant_id=tenant.id,
@@ -124,7 +128,7 @@ def view(db: Session, invitation: Invitation, tenant: Tenant) -> InvitationView:
         departments=[DepartmentView(id=dept.id, name=dept.name) for dept in invitation_departments(db, invitation)],
         expires_at=invitation.expires_at,
         delivery=invitation.delivery,
-        status=status,
+        status=invitation_status(invitation),
         membership_id=invitation.membership_id,
     )
 
@@ -238,7 +242,7 @@ class Invitations:
         try:
             self.mail.deliver(
                 email,
-                "Join your enterprise in Hermes",
+                "Join your enterprise in Zeroth AI",
                 f"Sign in at {self.mail.origin}/join with this email address.\n"
                 f"Invitation code: {code}\nThe code expires after 7 days.\n",
             )

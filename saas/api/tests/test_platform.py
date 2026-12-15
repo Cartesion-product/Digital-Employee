@@ -92,6 +92,8 @@ def test_operator_web_opening_invites_first_admin_and_preserves_personal_space(a
     )
     assert logged.status_code == 200
     assert logged.url.path == "/ops/tenants"
+    assert 'aria-current="page"' in logged.text and "尚未开通企业" in logged.text
+    assert "Zeroth AI" in logged.text and "企业总数" in logged.text
     fields = {
         "name": "甲企业",
         "email": prospective["email"],
@@ -115,7 +117,8 @@ def test_operator_web_opening_invites_first_admin_and_preserves_personal_space(a
     assert context["memberships"][0]["role"] == "admin"
     assert context["platform_permissions"] == []
     assert "已接受" in client.get(detail.url.path).text
-    assert "甲企业" in client.get("/ops/tenants?q=甲").text
+    listing = client.get("/ops/tenants?q=甲").text
+    assert "甲企业" in listing and "已接受" in listing and invitation["tenant_id"] in listing
     assert "甲企业" not in client.get("/ops/tenants?q=乙").text
     with auth.sessions() as db:
         assert len(db.scalars(select(Tenant)).all()) == 1

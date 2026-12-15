@@ -57,6 +57,8 @@ M03 的账号对象带有 `id` 和 `personal_workspace_id`。本机 Profile 还�
 
 **旧 Profile 回归**　先在隔离 Hermes Home 的命名 Profile 中准备一条历史会话消息和 `memories/MEMORY.md`。用独立 Electron 用户目录完成注册、授权、关联和重启后，从桌面原生桥读取该 Profile 的会话消息与记忆状态。会话响应须包含原消息，`builtin_files.memory` 须与旧文件大小一致。用 Hermes MemoryStore 核对内存中加载的旧记忆内容。若 Gateway 版本落后，待桌面完成版本切换并取得就绪状态后再读取。
 
+**Zeroth AI 登录**　首启与浏览器复用同一组本地矢量标志、粒子轨迹和羽翼图。桌面渲染时由 Vite 打包，不依赖网络加载。登录按钮发起浏览器授权，等待时允许取消，授权后自动进入工作区。旧 Profile 的选择保留在已确认身份之后。
+
 ## 3. M08 · 加入企业与切换空间
 
 M07a 在桌面账号设置加入「企业管理」，主进程使用当前账号上下文核验部门管理权限，从配置的 SaaS 源地址打开所属企业门户。

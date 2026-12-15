@@ -31,15 +31,17 @@ DESKTOP_FORM_ERRORS = {
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 }
 
 
 def field(name: str, label: str, kind: str = "text", value: str = "", autocomplete: str = "") -> str:
     hidden = kind == "hidden"
+    hint = {"email": "name@company.com", "password": "请输入密码"}.get(kind)
     control = (
         f'<input name="{name}" type="{kind}" value="{escape(value, quote=True)}"'
         + (f' autocomplete="{autocomplete}" required' if not hidden else "")
+        + (f' placeholder="{hint}"' if hint else "")
         + ">"
     )
     return control if hidden else f"<label>{label}{control}</label>"
@@ -53,13 +55,37 @@ def form(action: str, csrf: str, fields: str, label: str) -> str:
     )
 
 
+HEAD = (
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<link rel="icon" type="image/svg+xml" href="/account/zeroth.svg">'
+    '<link rel="stylesheet" href="/account/style.css">'
+)
+BRAND = '<span class="mark"></span>Zeroth AI'
+PAGE_HINTS = {
+    "登录": "使用数字员工账号进入工作空间。",
+    "登录平台运营": "请使用具有平台运营权限的账号登录。",
+    "授权桌面客户端": "授权后，桌面端可访问你的个人空间及获准使用的企业空间。",
+    "注册": "使用常用邮箱创建数字员工账号。",
+    "找回密码": "请输入注册邮箱，我们会向该邮箱发送重置链接。",
+    "重置密码": "为你的数字员工账号设置新密码。",
+    "授权完成": "请返回桌面客户端，继续打开工作空间。",
+    "授权已取消": "本次登录已取消。请返回桌面客户端。",
+}
+
+
 def page(title: str, content: str, status: int = 200) -> HTMLResponse:
+    hint = f'<p class="hint">{PAGE_HINTS[title]}</p>' if title in PAGE_HINTS else ""
+    complete = title in {"账号已创建", "授权完成", "密码已更新", "邀请已接受", "请查收邮件"}
+    state = '<span class="complete" aria-hidden="true">✓</span>' if complete else ""
     return HTMLResponse(
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<title>{title} · Hermes</title><link rel="stylesheet" href="/account/style.css">'
-        f'</head><body><main><a class="brand" href="/account">Hermes</a><h1>{title}</h1>'
-        f'{content}</main></body></html>',
+        HEAD + f'<title>{title} · Zeroth AI</title><link rel="stylesheet" href="/account/flight.css">'
+        '</head><body class="identity zeroth-entry">'
+        '<div class="signature"><img src="/account/zeroth.svg#light" alt="">Zeroth AI</div>'
+        '<div class="flight" aria-hidden="true"><div class="plume">'
+        '<img src="/account/flight.webp" alt=""><img src="/account/flight.svg" alt=""></div></div>'
+        '<div class="edition" aria-hidden="true">DIGITAL WORKSPACE</div>'
+        f'<main class="access">{state}<h1>{title}</h1>{hint}{content}</main></body></html>',
         status_code=status, headers=HEADERS,
     )
 
@@ -150,6 +176,22 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
     password = field("password", "密码", "password", autocomplete="current-password")
     new_password = field("password", "新密码（至少 12 个字符）", "password", autocomplete="new-password")
 
+    @router.get("/account/zeroth.svg")
+    def logo():
+        return FileResponse(Path(__file__).with_name("zeroth.svg"), media_type="image/svg+xml")
+
+    @router.get("/account/flight.css")
+    def brand_style():
+        return FileResponse(Path(__file__).with_name("flight.css"), media_type="text/css")
+
+    @router.get("/account/flight.webp")
+    def feather():
+        return FileResponse(Path(__file__).with_name("flight.webp"), media_type="image/webp")
+
+    @router.get("/account/flight.svg")
+    def flight():
+        return FileResponse(Path(__file__).with_name("flight.svg"), media_type="image/svg+xml")
+
     @router.get("/account/style.css")
     def account_style():
         return FileResponse(Path(__file__).with_name("style.css"), media_type="text/css")
@@ -168,22 +210,22 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             role = "企业管理员" if membership.role == "admin" else "员工"
             status = " · 已停用" if membership.status == "suspended" else ""
             enterprise += (
-                f"<p>{escape(membership.tenant_name)} · {role}{status}</p>"
+                f"<p><strong>{escape(membership.tenant_name)}</strong> · {role}{status}</p>"
                 + (f"<p>部门：{departments}</p>" if departments else "")
             )
-        scopes = f"<p>{escape(account.email)}</p><p>个人空间</p>{enterprise}"
+        scopes = f'<div class="spaces"><p><strong>{escape(account.email)}</strong></p><p>个人空间</p>{enterprise}</div>'
         operations = '<a href="/ops">平台运营</a>' if "platform.tenants.manage" in context.platform_permissions else ""
         management = "".join(
             f'<a href="/enterprise/{membership.tenant_id}">企业管理</a>'
             for membership in context.memberships if "tenant.departments.manage" in membership.permissions
         )
-        return show(request, "你的账号", "/account/logout", scopes, "退出登录",
-                    f'<nav><a href="/join">接受企业邀请</a>{operations}{management}</nav>')
+        links = f'<nav class="destinations">{operations}{management}<a href="/join">接受企业邀请</a></nav>'
+        return show(request, "你的账号", "/account/logout", scopes + links, "退出登录")
 
     @router.get("/account/login")
     def login_page(request: Request):
         destination = field("next", "", "hidden", "ops") if request.query_params.get("next") == "ops" else ""
-        return show(request, "登录", "/account/login", email + password + destination, "登录",
+        return show(request, "登录平台运营" if destination else "登录", "/account/login", email + password + destination, "登录",
                     '<nav><a href="/account/register">注册</a><a href="/account/recover">忘记密码</a></nav>')
 
     @router.get("/account/register")
@@ -195,7 +237,8 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
     @router.get("/account/recover")
     def recovery_page(request: Request, desktop_flow: str | None = None):
         route = desktop_return(request, desktop_flow)
-        return show(request, "找回密码", "/account/recover", email + flow_field(route), "发送重置链接", return_link(route))
+        return show(request, "找回密码", "/account/recover", email + flow_field(route), "发送重置链接",
+                    return_link(route) or '<nav><a href="/account/login">返回登录</a></nav>')
 
     @router.get("/account/reset")
     def reset_page(request: Request, token: str, desktop_flow: str | None = None):
@@ -276,8 +319,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             login_limit(auth, request, credentials.email)
         callback = desktop.finish(flow, request.cookies[BROWSER_COOKIE], credentials)
         title = "授权已取消" if cancel else "授权完成"
-        return page(title, f'<p>返回 Hermes 桌面客户端以结束此流程。</p>'
-                    f'<a class="button" href="{escape(callback, quote=True)}">返回桌面客户端</a>')
+        return page(title, f'<a class="button" href="{escape(callback, quote=True)}">返回桌面客户端</a>')
 
     @router.post("/oauth/authorize/{flow}")
     @router.post("/oauth/authorize/{flow}/cancel", name="cancel_desktop_authorization")

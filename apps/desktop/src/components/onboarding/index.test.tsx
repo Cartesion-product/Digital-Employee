@@ -56,7 +56,7 @@ it('does not mount automatic provider setup in SaaS account mode', () => {
   vi.stubGlobal('hermesDesktop', { saasAccount: { enabled: true } })
   const requestGateway = vi.fn()
   try {
-    const screen = render(<DesktopOnboardingOverlay enabled requestGateway={requestGateway} />)
+    const screen = render(<DesktopOnboardingOverlay enabled profile="default" requestGateway={requestGateway} />)
     expect(screen.container.childElementCount).toBe(0)
     expect(requestGateway).not.toHaveBeenCalled()
   } finally {

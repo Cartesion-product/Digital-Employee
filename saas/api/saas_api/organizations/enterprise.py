@@ -19,7 +19,7 @@ from .departments import (
     create_department,
     department_directory,
 )
-from .portal import shell
+from .console import badge, empty, icon, metrics, shell
 
 ENTERPRISE_ERRORS = {
     "department_cycle": "该调整会形成循环层级，请选择其他上级部门。",
@@ -52,25 +52,14 @@ def invitations_path(tenant_id: UUID) -> str:
     return f"/enterprise/{tenant_id}/invitations"
 
 
-def enterprise_page(tenant_id: UUID, title: str, content: str, status: int = 200):
-    path = department_path(tenant_id)
-    navigation = (
-        f'<a class="brand" href="{path}">Hermes 企业管理</a>'
-        f'<nav aria-label="主导航"><a href="{path}">部门</a><a href="{members_path(tenant_id)}">成员</a>'
-        f'<a href="{invitations_path(tenant_id)}">邀请</a><a href="/account">我的账号</a></nav>'
-    )
-    return shell(title, content, status, navigation=navigation)
-
-
 def enterprise_problem(tenant_id: UUID, exc: ApiError, path: str, label: str):
     if exc.status == 401:
         return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
     message = ENTERPRISE_ERRORS.get(exc.code, "操作未完成，请检查填写内容后重试。")
-    return enterprise_page(
-        tenant_id,
+    return shell(
         "请求未完成",
         f'<p role="alert">{message}</p><p><a href="{path}">{label}</a></p>',
-        exc.status,
+        exc.status, tenant_id=tenant_id,
     )
 
 
@@ -86,7 +75,7 @@ def parent_field(departments: list[DepartmentRow], *, selected: UUID | None = No
 
 def department_table(tenant_id: UUID, departments: list[DepartmentRow], csrf: str) -> str:
     if not departments:
-        return '<p class="quiet">尚未创建部门。</p>'
+        return empty("departments", "尚未创建部门", "创建首个部门后，就能按部门分配员工。")
     by_id = {dept.id: dept.name for dept in departments}
     rows = []
     for dept in departments:
@@ -113,7 +102,7 @@ def department_table(tenant_id: UUID, departments: list[DepartmentRow], csrf: st
             else "0"
         )
         rows.append(
-            f"<tr><td>{escape(dept.name)}</td><td>{escape(parent)}</td><td>{state}</td>"
+            f"<tr><td>{escape(dept.name)}</td><td>{escape(parent)}</td><td>{badge(state, 'active' if dept.active else 'suspended')}</td>"
             f"<td>{members}</td><td>{pending}</td>"
             f"<td><details><summary>编辑</summary>{edit}{change}</details></td></tr>"
         )
@@ -150,11 +139,17 @@ def enterprise_routes(auth: AuthService) -> APIRouter:
             field("name", "部门名称") + parent_field(directory.departments),
             "创建部门",
         )
-        response = enterprise_page(
-            tenant_id,
-            f"{escape(directory.tenant_name)} · 部门",
-            f'<div class="columns"><section aria-label="部门列表">{table}</section>'
-            f'<section class="panel"><h2>新建部门</h2>{create}</section></div>',
+        active = sum(dept.active for dept in directory.departments)
+        stats = metrics(
+            ("departments", "部门总数", len(directory.departments)), ("active", "启用中", active),
+            ("pause", "已停用", len(directory.departments) - active),
+        )
+        response = shell(
+            "部门管理",
+            stats + f'<div class="columns"><section aria-label="部门列表"><h2>组织架构</h2>{table}</section>'
+            f'<section class="panel"><h2>{icon("plus")}新建部门</h2><p>不指定上级时，部门将建在企业根目录下。</p>{create}</section></div>',
+            tenant_id=tenant_id, tenant_name=directory.tenant_name, active="departments", email=actor.email,
+            description="管理部门层级，查看在职成员和待处理邀请。",
         )
         browser_cookie(response, request, csrf)
         return response

@@ -1,0 +1,65 @@
+/* The desktop imports this scene directly so it also renders offline. */
+.zeroth-entry {
+  --sky: #050810;
+  --ice: #f1f5ff;
+  --mist: #aab6cf;
+  --control: #ffffff0a;
+  --hairline: #d1e0ff33;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 424px) min(10vw, 240px);
+  align-items: center;
+  color-scheme: dark;
+  color: var(--ice);
+  background: radial-gradient(ellipse at 17% 63%, #11264e 0, #091327 32%, transparent 63%),
+              radial-gradient(ellipse at 80% 105%, #10192d, transparent 58%), var(--sky);
+}
+.zeroth-entry .signature {
+  position: absolute; top: clamp(34px, 6vh, 84px); left: 5.2vw; display: flex; gap: 12px; align-items: center;
+  font: 600 24px/1 "Segoe UI", sans-serif; letter-spacing: -.055em; color: var(--ice);
+}
+.signature img { width: 28px; flex: none }
+.zeroth-entry .flight {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; mix-blend-mode: screen;
+}
+.flight .plume {
+  width: min(62vw, 114vh); aspect-ratio: 4/3; position: absolute; left: -4vw; top: 50%;
+  transform: translateY(-50%); mix-blend-mode: screen;
+}
+.plume img { position: absolute; width: 100%; height: auto; inset: 0; max-width: none }
+.plume img + img { mix-blend-mode: screen }
+.plume img:first-child { animation: zeroth-breathe 10s ease-in-out infinite }
+@keyframes zeroth-breathe { 0%,100% { opacity: .85 } 50% { opacity: 1 } }
+.zeroth-entry .access {
+  grid-column: 2; padding-block: 72px; min-width: 0; width: 100%; overflow-wrap: anywhere;
+}
+.zeroth-entry .access h1 {
+  font-size: clamp(28px, 2.45vw, 40px); font-weight: 600; margin: 0 0 14px; letter-spacing: -.025em; line-height: 1.35;
+}
+.zeroth-entry .access p { color: var(--mist); font-size: 14px; line-height: 1.8 }
+.zeroth-entry .access button, .zeroth-entry .access .button {
+  background: var(--ice); color: var(--sky); font-size: 15px; border-radius: 9px;
+  min-height: 50px; font-weight: 600; border: 0; cursor: pointer; transition: background-color .2s;
+}
+.zeroth-entry .access button:hover, .zeroth-entry .access .button:hover { background: #d8e6ff }
+.zeroth-entry .access :focus-visible { outline: 2px solid #a2c7ff; outline-offset: 4px }
+.zeroth-entry .access [data-variant=outline] { color: var(--ice); background: var(--control); border: 1px solid var(--hairline) }
+.zeroth-entry .access [data-variant=outline]:hover { background: var(--hairline) }
+.zeroth-entry .edition {
+  position: absolute; bottom: 6vh; left: 5.2vw; display: flex; align-items: center; gap: 14px;
+  font: 11px/1.3 "Segoe UI", sans-serif; letter-spacing: .23em; color: var(--mist);
+}
+.edition::before { content: ""; height: 1px; width: 38px; background: currentColor }
+@media (max-width: 840px) {
+  .zeroth-entry { display: flex; flex-direction: column; justify-content: center; padding: 112px 26px 56px }
+  .zeroth-entry .access { max-width: 388px; padding: 0 }
+  .zeroth-entry .signature { top: 32px; left: 26px; font-size: 22px }
+  .zeroth-entry .edition { display: none }
+  .flight .plume { width: 440px; left: auto; right: -62px; top: 0; transform: translateY(-34%); opacity: .76;
+    mask-image: linear-gradient(155deg, transparent 26%, black 53%, transparent 74%) }
+  .zeroth-entry .flight { mask-image: linear-gradient(black 48px, transparent 200px) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plume img:first-child { animation: none }
+}

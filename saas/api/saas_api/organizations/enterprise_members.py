@@ -13,7 +13,8 @@ from ..auth.limits import allow_attempt
 from ..auth.service import AuthService
 from ..errors import ApiError
 from .departments import DepartmentRow, department_directory
-from .enterprise import enterprise_page, enterprise_problem, invitations_path, members_path
+from .console import badge, empty, icon, shell
+from .enterprise import enterprise_problem, invitations_path, members_path
 from .invitations import Invitations, InviteEmployee, ManagedInvitation
 from .management import MemberChange, change_member, leave
 from .members import DirectoryMember, list_members, transfer_admin
@@ -107,7 +108,7 @@ def member_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
             actions = member_actions(tenant_id, member, data.viewer_membership_id, directory.departments, csrf)
             rows.append(
                 f"<tr><td>{escape(member.email)}</td><td>{names}</td><td>{ROLES[member.role]}</td>"
-                f"<td>{state}</td><td>{actions}</td></tr>"
+                f"<td>{badge(state, member.status)}</td><td>{actions}</td></tr>"
             )
         path = members_path(tenant_id)
         filter_input = field("department_id", "", "hidden", str(department_id)) if department_id else ""
@@ -126,15 +127,17 @@ def member_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
             '<th scope="col">角色</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>'
             f"<tbody>{''.join(rows)}</tbody></table></div>"
             if rows
-            else '<p class="quiet">没有符合条件的成员。</p>'
+            else empty("users", "没有符合条件的成员", "请检查邮箱或部门筛选条件。")
         )
         self_leave = form(path + "/leave", csrf, "", "退出企业")
-        response = enterprise_page(
-            tenant_id,
-            f"{escape(data.tenant_name)} · 成员",
-            f'<p><a href="{invitations_path(tenant_id)}">邀请员工</a></p>{filter_label}{search}{table}'
-            f"{more(path, data.next_cursor, q=q, department_id=department_id)}"
+        response = shell(
+            "成员管理",
+            f'<section><div class="row"><h2>企业成员</h2><a class="button" href="{invitations_path(tenant_id)}">'
+            f'{icon("plus")}邀请员工</a></div>{filter_label}{search}{table}'
+            f"{more(path, data.next_cursor, q=q, department_id=department_id)}</section>"
             f'<section class="panel leave-panel"><h2>我的成员关系</h2><p>退出企业后保留个人空间。</p>{self_leave}</section>',
+            tenant_id=tenant_id, tenant_name=data.tenant_name, active="members", email=actor.email,
+            description="分配部门、调整角色或交接管理员权限。",
         )
         browser_cookie(response, request, csrf)
         return response
@@ -187,7 +190,7 @@ def member_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
         path = invitations_path(tenant_id)
         rows = "".join(
             f"<tr><td>{escape(invite.email)}</td><td>{'、'.join(escape(dept.name) for dept in invite.departments) or '—'}</td>"
-            f"<td>{INVITATION_LABELS[invite.status]} · {DELIVERY_LABELS[invite.delivery]}</td>"
+            f"<td>{badge(INVITATION_LABELS[invite.status], invite.status)}<br>{DELIVERY_LABELS[invite.delivery]}</td>"
             f"<td>{invite.expires_at:%Y-%m-%d %H:%M}</td><td>{invitation_actions(tenant_id, invite, csrf)}</td></tr>"
             for invite in data.items
         )
@@ -196,7 +199,7 @@ def member_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
             '<th scope="col">状态</th><th scope="col">有效期（UTC）</th><th scope="col">操作</th></tr></thead>'
             f"<tbody>{rows}</tbody></table></div>"
             if rows
-            else '<p class="quiet">暂无邀请记录。</p>'
+            else empty("invitations", "暂无邀请记录", "向员工发送邀请后，可以在这里查看邮件和接受状态。")
         )
         create = form(
             path,
@@ -206,11 +209,12 @@ def member_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
             + field("key", "", "hidden", str(uuid4())),
             "发送邀请",
         )
-        response = enterprise_page(
-            tenant_id,
-            f"{escape(data.tenant_name)} · 员工邀请",
-            f'<div class="columns"><section aria-label="邀请列表">{table}{more(path, data.next_cursor)}</section>'
-            f'<section class="panel"><h2>邀请员工</h2>{create}</section></div>',
+        response = shell(
+            "员工邀请",
+            f'<div class="columns"><section aria-label="邀请列表"><h2>邀请记录</h2>{table}{more(path, data.next_cursor)}</section>'
+            f'<section class="panel"><h2>{icon("invitations")}邀请员工</h2><p>员工将通过邮箱收到邀请码，确认后加入所选部门。</p>{create}</section></div>',
+            tenant_id=tenant_id, tenant_name=data.tenant_name, active="invitations", email=actor.email,
+            description="查看邀请进度，重发未完成的邀请或撤回访问资格。",
         )
         browser_cookie(response, request, csrf)
         return response

@@ -49,7 +49,7 @@ class RecoveryMail:
         link = f"{self.origin}/account/reset?token={token}"
         if desktop_flow is not None:
             link += f"&desktop_flow={desktop_flow}"
-        self.deliver(recipient, "Reset your Hermes password", f"Reset your password: {link}\nExpires in 30 minutes.")
+        self.deliver(recipient, "Reset your Zeroth AI password", f"Reset your password: {link}\nExpires in 30 minutes.")
 
     def deliver(self, recipient: str, subject: str, body: str) -> None:
         message = EmailMessage()
