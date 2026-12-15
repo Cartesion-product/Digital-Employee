@@ -17,6 +17,7 @@
 import { atom, computed } from 'nanostores'
 
 import type { ExistingUserVerdict } from '@/lib/existing-user'
+import { productSaaSAccountEnabled } from '@/lib/saas-brand'
 
 import { $guidanceLedger, guidanceMark, markGuidance } from './guidance-ledger'
 import { recordIaAction } from './ia-metrics'
@@ -74,7 +75,7 @@ export function considerFirstTimeSplash(verdict: ExistingUserVerdict): void {
     return
   }
 
-  if (verdict === 'fresh' || $newcomer.get()) {
+  if (!productSaaSAccountEnabled() && (verdict === 'fresh' || $newcomer.get())) {
     open('shown')
   } else {
     markGuidance('firstTimeSplash', 'not_applicable')

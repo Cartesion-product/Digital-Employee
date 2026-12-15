@@ -308,6 +308,21 @@ describe('loading copy by host', () => {
     })
   }
 
+  it('shows the branded loading scene until the account workspace is ready', async () => {
+    vi.stubGlobal('hermesDesktop', { ...window.hermesDesktop, saasAccount: { enabled: true } })
+    stubReducedMotion(true)
+    markOnboardingDecided()
+    await showLoadingScreen()
+
+    const heading = screen.getByRole('heading', { name: 'Loading the Zeroth AI...' })
+    const scene = heading.closest('.zeroth-boot-scene')
+    expect(scene?.querySelector('.zeroth-boot-art img')).toBeTruthy()
+    expect(scene?.querySelector('.portal-connecting-wing')).toBeNull()
+    expect(screen.queryByText(DESKTOP_HEADLINE)).toBeNull()
+    await act(async () => { setGatewayState('open') })
+    expect(screen.queryByText('Loading the Zeroth AI...')).toBeNull()
+  })
+
   it('names the Desktop app on native Desktop', async () => {
     await showLoadingScreen()
 

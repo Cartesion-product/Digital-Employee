@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import { useI18n } from '@/i18n'
 import { pathLeaf } from '@/lib/display-path'
+import { productSaaSAccountEnabled, zerothName } from '@/lib/saas-brand'
 import type { ComposerAttachment } from '@/store/composer'
 
 import type { ConversationStatus } from '../hooks/use-voice-conversation'
@@ -80,7 +81,7 @@ export function usePortalAnnouncements({
     previous.current.busy = busy
 
     if (busy && !wasBusy) {
-      announce(c.hermesWorking)
+      announce(productSaaSAccountEnabled() ? c.hermesWorking.replace('Hermes', zerothName) : c.hermesWorking)
     }
   }, [announce, busy, c.hermesWorking])
 

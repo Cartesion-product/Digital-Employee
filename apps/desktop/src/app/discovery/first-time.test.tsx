@@ -8,7 +8,7 @@ import { $artifactRegistry, upsertArtifact } from '@/store/artifacts'
 import { $cronJobs } from '@/store/cron'
 import { bindDesktopMetrics, resetDesktopMetricsForTests } from '@/store/desktop-metrics'
 import { $developerViewOfferOpen } from '@/store/developer-view-offer'
-import { $firstTimeSplash, $firstTimeSplashPlace } from '@/store/first-time-splash'
+import { $firstTimeSplash, $firstTimeSplashPlace, considerFirstTimeSplash } from '@/store/first-time-splash'
 import { $guidanceLedger } from '@/store/guidance-ledger'
 import { holdPrompt, takeHeldPrompt } from '@/store/held-prompt'
 import { $interfaceMode, setInterfaceMode } from '@/store/interface-mode'
@@ -491,6 +491,19 @@ describe('a newcomer’s landing as they settle in (Onboarding 03)', () => {
   }
 
   const heading = () => screen.getByRole('heading', { level: 1 }).textContent
+
+  it('goes straight to a branded chat after SaaS sign-in', () => {
+    vi.stubGlobal('hermesDesktop', { ...window.hermesDesktop, saasAccount: { enabled: true } })
+    try {
+      $guidanceLedger.set({ renameSplash: 'not_applicable' })
+      considerFirstTimeSplash('fresh')
+      expect($firstTimeSplash.get()).toBeNull()
+      renderLanding()
+      expect(heading()).toBe('Welcome to Zeroth AI')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('greets a fresh install in two lines, the agent named in the heading', () => {
     $guidanceLedger.set({ renameSplash: 'not_applicable' })

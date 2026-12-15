@@ -1,6 +1,7 @@
 import { useI18n } from '@/i18n'
 import { redesignCopy } from '@/i18n/redesign-copy'
 import type { BundledLocale } from '@/i18n/types'
+import { productSaaSAccountEnabled, zerothName } from '@/lib/saas-brand'
 import type { FirstTimeSplashPlace } from '@/store/first-time-splash'
 import type { PortalAccent } from '@/store/portal-accent'
 
@@ -1605,5 +1606,18 @@ const COPY: Record<BundledLocale, FirstTimeCopy> = { en, fr, de, es, ja, zh, 'zh
 export const firstTimeCopy = redesignCopy('firstTime', COPY)
 
 export function useFirstTimeCopy(): FirstTimeCopy {
-  return firstTimeCopy(useI18n().locale)
+  const copy = firstTimeCopy(useI18n().locale)
+  if (!productSaaSAccountEnabled()) {return copy}
+
+  const title = copy.landing.title.replace('Hermes Agent', zerothName)
+  return {
+    ...copy,
+    splash: { ...copy.splash, eyebrow: zerothName, title },
+    landing: {
+      ...copy.landing,
+      title,
+      titlePortal: title,
+      placeholderIdeas: copy.landing.placeholderIdeas.replace('Hermes', zerothName)
+    }
+  }
 }

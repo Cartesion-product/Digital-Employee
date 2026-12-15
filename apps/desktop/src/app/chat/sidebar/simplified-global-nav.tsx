@@ -24,6 +24,7 @@ import { browserUiScale } from '@/lib/browser-zoom'
 import { Search } from '@/lib/icons'
 import { lastInputModality } from '@/lib/input-modality'
 import { isEditableTarget } from '@/lib/keybinds/combo'
+import { productSaaSAccountEnabled, zerothLogo, zerothName } from '@/lib/saas-brand'
 import { cn } from '@/lib/utils'
 import { openCommandPalette } from '@/store/command-palette'
 import { $cronJobs } from '@/store/cron'
@@ -221,22 +222,27 @@ function RailButton({
   )
 }
 
-/** Blue Hermes wing badge (HADESK-265 §2: 16×28 vertical badge centred on the 16px icon column).
- *  It doubles as the rail's collapse/expand control — except in compact, where the rail is always
- *  the icon strip and the badge is decoration, not a control. */
-function GlobalNavWingBadge({
+/** In compact mode the rail can't expand, so the mark is decorative. */
+function GlobalNavBadge({
+  branded,
   collapsed,
   compact,
   navId,
   onToggle
 }: {
+  branded: boolean
   collapsed: boolean
   compact: boolean
   navId: string
   onToggle: () => void
 }) {
   const { t } = useI18n()
-  const glyph = (
+  const glyph = branded ? (
+    <span aria-hidden className="zeroth-nav-mark">
+      <img alt="" className="dark:hidden" src={zerothLogo} />
+      <img alt="" className="hidden dark:block" src={zerothLogo + '#light'} />
+    </span>
+  ) : (
     <span
       aria-hidden
       className="portal-nav-wing-glyph"
@@ -974,9 +980,11 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
     </RailButton>
   )
 
+  const branded = productSaaSAccountEnabled()
+
   return (
     <nav
-      aria-label={t.updates.appName}
+      aria-label={branded ? zerothName : t.updates.appName}
       className="portal-rail portal-global-nav shrink-0"
       data-collapsed={collapsed ? 'true' : 'false'}
       data-dragging={dragging ? 'true' : undefined}
@@ -988,9 +996,9 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
       ref={navRef}
       style={{ ...navProgressStyle(effectiveWidth, direction), width: `${effectiveWidth}px` }}
     >
-      <div className="portal-nav-header" data-slot="global-nav-header">
-        <GlobalNavWingBadge collapsed={collapsed} compact={compact} navId={navId} onToggle={toggleNav} />
-        <span className="portal-nav-brand">Hermes Agent</span>
+      <div className="portal-nav-header" data-slot="global-nav-header" data-zeroth={branded || undefined}>
+        <GlobalNavBadge branded={branded} collapsed={collapsed} compact={compact} navId={navId} onToggle={toggleNav} />
+        <span className="portal-nav-brand">{branded ? zerothName : 'Hermes Agent'}</span>
         <Tip label={t.titlebar.search}>
           <Button
             aria-hidden={progress < 1 ? true : undefined}

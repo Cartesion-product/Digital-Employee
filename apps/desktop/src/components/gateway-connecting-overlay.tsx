@@ -11,6 +11,7 @@ import { prefersReducedMotion } from '@/hooks/use-media-query'
 import { useI18n } from '@/i18n'
 import { bootLoadingHeadline } from '@/lib/boot-copy'
 import { wakingMessage } from '@/lib/cloud-waking'
+import { productSaaSAccountEnabled, zerothLogo, zerothName } from '@/lib/saas-brand'
 import { cn } from '@/lib/utils'
 import type { MountedWingBreeze } from '@/lib/wing-breeze/dom'
 import downstrokeBursts from '@/lib/wing-breeze/downstroke-bursts.json'
@@ -107,6 +108,40 @@ function SlowSetupStart({ onExit }: { onExit: () => void }) {
   )
 }
 
+// A pair of particle streams converges on the same folded mark as the sign-in screen.
+// Staggered dashes share one geometry per side. No canvas or per-frame JS during boot.
+function ZerothBoot({ leaving, waking }: { leaving: boolean; waking: string | null | undefined }) {
+  return (
+    <div className="zeroth-boot" data-leaving={leaving} role="status">
+      <div aria-hidden className="zeroth-boot-art">
+        <svg fill="none" viewBox="-400 -130 800 260">
+          <defs>
+            <g id="zeroth-filaments" strokeLinecap="round">
+              {Array.from({ length: 22 }, (_, index) => (
+                <path
+                  d={`M-390 ${-124 + index * 6} C-226 ${140 - 12 * index} -183 ${-128 + 12 * index} -42 22`}
+                  key={index}
+                  opacity={0.2 + (index % 5) * 0.16}
+                  stroke={index % 4 ? '#83baff' : '#ecfbff'}
+                  strokeDasharray={`0.3 ${3 + index % 7} 0.1 ${9 + index % 13}`}
+                  strokeWidth={index % 3 ? 1.1 : 1.8}
+                  style={{ animationDelay: `-${index * 0.43}s` }}
+                />
+              ))}
+              <path d="M-376 -84C-225 101 -165 -58 -42 22" stroke="#badcff" strokeWidth=".7" />
+            </g>
+          </defs>
+          <use href="#zeroth-filaments" />
+          <use href="#zeroth-filaments" transform="scale(-1 1)" />
+        </svg>
+        <img alt="" src={zerothLogo + '#light'} />
+      </div>
+      <h1>{`Loading the ${zerothName}...`}</h1>
+      {waking && <p>{waking}</p>}
+    </div>
+  )
+}
+
 function ConnectingOverlayView({ headline, onExit, onWingReady, phase, subtitle }: ConnectingOverlayViewProps) {
   // Any phase past `live` is leaving: the copy fades out while the wing dissolves under it.
   const leaving = phase !== 'live'
@@ -115,10 +150,13 @@ function ConnectingOverlayView({ headline, onExit, onWingReady, phase, subtitle 
   const headlineRef = useRef<HTMLHeadingElement | null>(null)
   const ink = useWingInk(headlineRef)
   const settings = useMemo(() => ({ ...WING_SETTINGS, ink }), [ink])
+  const branded = productSaaSAccountEnabled() && !onExit
+
   return (
     <div
       className={cn(
         'fixed inset-0 z-(--z-connecting) grid place-items-center bg-(--ui-chat-surface-background) transition-opacity duration-[450ms] ease-out',
+        branded && 'zeroth-boot-scene',
         overlayHidden ? 'pointer-events-none opacity-0' : 'opacity-100'
       )}
       // Masks the whole app while booting — must stay filled under window
@@ -128,6 +166,8 @@ function ConnectingOverlayView({ headline, onExit, onWingReady, phase, subtitle 
     >
       {onExit ? (
         <SlowSetupStart onExit={onExit} />
+      ) : branded ? (
+        <ZerothBoot leaving={leaving} waking={waking} />
       ) : (
         <div className="portal-connecting-stack">
           <div className="portal-connecting-wing">
@@ -265,7 +305,7 @@ export function GatewayConnectingOverlay() {
       raf = requestAnimationFrame(step)
     }
 
-    const id = window.setTimeout(() => setPhase('overlay-out'), DISSOLVE_DONE_MS)
+    const id = window.setTimeout(() => setPhase('overlay-out'), productSaaSAccountEnabled() ? 260 : DISSOLVE_DONE_MS)
 
     return () => {
       cancelAnimationFrame(raf)

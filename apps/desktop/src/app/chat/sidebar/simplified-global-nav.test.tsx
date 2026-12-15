@@ -215,6 +215,24 @@ it('toggles the rail from the wing badge, which names and announces its state', 
   expect(screen.getByRole('button', { name: 'Collapse sidebar' }).getAttribute('aria-expanded')).toBe('true')
 })
 
+it('keeps the Zeroth AI mark as the collapse control in account mode', () => {
+  vi.stubGlobal('hermesDesktop', { ...window.hermesDesktop, saasAccount: { enabled: true } })
+  try {
+    mount('/')
+    const nav = screen.getByRole('navigation', { name: 'Zeroth AI' })
+    expect(within(nav).getByText('Zeroth AI')).toBeTruthy()
+    expect(nav.querySelector('.portal-nav-wing-glyph')).toBeNull()
+    const button = within(nav).getByRole('button', { name: 'Collapse sidebar' })
+    expect(button.querySelector('.zeroth-nav-mark img')).toBeTruthy()
+    fireEvent.click(button)
+    expect(nav.getAttribute('data-collapsed')).toBe('true')
+    fireEvent.click(within(nav).getByRole('button', { name: 'Expand sidebar' }))
+    expect(nav.getAttribute('data-collapsed')).toBe('false')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('collapses and expands in one layout pass instead of animating the painted width', () => {
   mount('/')
   const nav = screen.getByRole('navigation')

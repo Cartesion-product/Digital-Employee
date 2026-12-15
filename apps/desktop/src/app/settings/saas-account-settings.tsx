@@ -5,11 +5,11 @@ import { type ReactNode, useEffect } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ArrowUpRight } from '@/lib/icons'
+import { zerothLogo, zerothName } from '@/lib/saas-brand'
 import { saasAccountController } from '@/store/saas-account'
 
 import flight from '../../../../../saas/api/saas_api/auth/flight.svg?no-inline'
 import plume from '../../../../../saas/api/saas_api/auth/flight.webp'
-import logo from '../../../../../saas/api/saas_api/auth/zeroth.svg?no-inline'
 
 import { SaaSSpaceSettings } from './saas-space-settings'
 
@@ -134,8 +134,8 @@ function Startup({ controller, children }: { controller: Controller; children: R
     <main className="zeroth-entry h-screen overflow-auto">
       <div className="fixed inset-x-0 top-0 z-10 h-9 [-webkit-app-region:drag]" />
       <div className="signature">
-        <img alt="" src={logo + '#light'} />
-        Zeroth AI
+        <img alt="" src={zerothLogo + '#light'} />
+        {zerothName}
       </div>
       <div aria-hidden className="flight">
         <div className="plume">

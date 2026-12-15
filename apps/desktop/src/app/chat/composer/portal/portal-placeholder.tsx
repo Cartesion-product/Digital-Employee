@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useI18n } from '@/i18n'
 import { en } from '@/i18n/en'
+import { productSaaSAccountEnabled, zerothName } from '@/lib/saas-brand'
 import { DEFAULT_AGENT_DISPLAY_NAME } from '@/store/profile'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -104,7 +105,7 @@ export function useCyclingPlaceholder({
   const { t } = useI18n()
   const redesign = usePortalShell()
   const motionDisabled = useAnimationsDisabled()
-  const name = agent.trim() || DEFAULT_AGENT_DISPLAY_NAME
+  const name = agent.trim() || (productSaaSAccountEnabled() ? zerothName : DEFAULT_AGENT_DISPLAY_NAME)
   const configuredPlaceholders = t.composer.portalPlaceholders as unknown
   const phrases = useMemo(() => portalStarterLines(configuredPlaceholders, name), [configuredPlaceholders, name])
   const [index, setIndex] = useState(0)

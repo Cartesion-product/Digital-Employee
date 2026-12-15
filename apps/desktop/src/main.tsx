@@ -46,6 +46,7 @@ import { installImeEscapeGuard } from './lib/ime'
 import { installPortalBootAttributes } from './lib/portal-boot'
 import { queryClient } from './lib/query-client'
 import { installRendererAnimationPauseState } from './lib/renderer-loop-pause'
+import { productSaaSAccountEnabled, zerothName } from './lib/saas-brand'
 import { installSelectionCopyColorGuard } from './lib/selection-copy-colors'
 import { isTransparentWindow } from './lib/transparent-windows'
 import { startUiPreferencesSync } from './lib/ui-preferences/sync'
@@ -103,7 +104,9 @@ if (import.meta.env.MODE !== 'production' || import.meta.env.VITE_PERF_PROBE ===
 
 const winParam = new URLSearchParams(window.location.search).get('win')
 
-if (winParam === 'hud') {
+if (productSaaSAccountEnabled()) {
+  document.title = winParam === 'hud' ? zerothName + ' HUD' : zerothName
+} else if (winParam === 'hud') {
   document.title = 'Hermes HUD'
 }
 

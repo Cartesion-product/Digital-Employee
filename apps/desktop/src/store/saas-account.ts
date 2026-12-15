@@ -245,6 +245,4 @@ export function saasAccountController() {
   return controller
 }
 
-export function productSaaSAccountEnabled(): boolean {
-  return typeof window !== 'undefined' && window.hermesDesktop?.saasAccount?.enabled === true
-}
+export { productSaaSAccountEnabled } from '@/lib/saas-brand'
