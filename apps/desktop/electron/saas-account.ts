@@ -377,6 +377,10 @@ export function registerSaaSAccount(
     account: async () => (await session()).account,
     session,
     context,
+    openJoin: async () => {
+      assertSaaSWorkspaceAccess()
+      await shell.openExternal(new URL('/join', origin()).toString())
+    },
     openWorkspace,
     signIn,
     cancel: () => pending?.abort(),

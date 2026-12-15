@@ -105,3 +105,67 @@ class MemberDepartment(Base):
     tenant_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     membership_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     department_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+
+
+class Invitation(Base):
+    __tablename__ = "invitations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_invitation_tenant_id"),
+        UniqueConstraint("tenant_id", "created_by", "request_key", name="uq_invitation_request"),
+        ForeignKeyConstraint(
+            ("tenant_id", "membership_id"),
+            ("memberships.tenant_id", "memberships.id"),
+            name="fk_invitation_membership",
+        ),
+        CheckConstraint("role IN ('admin', 'employee')", name="ck_invitation_role"),
+        CheckConstraint("delivery IN ('pending', 'sent', 'failed')", name="ck_invitation_delivery"),
+        CheckConstraint("revoked_at IS NULL OR membership_id IS NULL", name="ck_invitation_terminal"),
+        Index("ix_invitations_recipient", "email", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    email: Mapped[str] = mapped_column(String(320))
+    role: Mapped[str] = mapped_column(String(16))
+    code_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    request_key: Mapped[str] = mapped_column(String(100))
+    delivery: Mapped[str] = mapped_column(String(16), server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    membership_id: Mapped[UUID | None] = mapped_column(Uuid)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvitationDepartment(Base):
+    __tablename__ = "invitation_departments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("tenant_id", "invitation_id"),
+            ("invitations.tenant_id", "invitations.id"),
+            name="fk_invite_departments_invitation",
+        ),
+        ForeignKeyConstraint(
+            ("tenant_id", "department_id"),
+            ("departments.tenant_id", "departments.id"),
+            name="fk_invite_departments_department",
+        ),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    invitation_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    department_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_events_tenant_time", "tenant_id", "occurred_at", "id"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    actor_role: Mapped[str] = mapped_column(String(24))
+    action: Mapped[str] = mapped_column(String(48))
+    object_id: Mapped[UUID] = mapped_column(Uuid)
+    request_id: Mapped[str] = mapped_column(String(32))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

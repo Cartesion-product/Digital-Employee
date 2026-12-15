@@ -88,6 +88,7 @@ function AccountSettings({ controller }: { controller: Controller }) {
 
 function AccountSpaces({ controller }: { controller: Controller }) {
   const [context, setContext] = useState<SaaSAccountContext | 'unavailable' | null>(null)
+  const [joinError, setJoinError] = useState(false)
   useEffect(() => {
     let cancelled = false
     let request = 0
@@ -127,6 +128,16 @@ function AccountSpaces({ controller }: { controller: Controller }) {
           </div>
         ))
       )}
+      <Button
+        onClick={() => {
+          setJoinError(false)
+          void controller.openJoin().catch(() => setJoinError(true))
+        }}
+        variant="outline"
+      >
+        接受企业邀请
+      </Button>
+      {joinError && <p className="text-sm text-muted-foreground" role="status">无法打开邀请页，请重试。</p>}
     </section>
   )
 }

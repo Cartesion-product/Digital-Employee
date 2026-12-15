@@ -11,10 +11,13 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .auth.browser import browser_routes
 from .auth.desktop import DesktopFlow
+from .auth.recovery import RecoveryMail
 from .auth.service import AuthService
 from .auth.routes import auth_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
+from .organizations.invitations import Invitations
+from .organizations.join import invitation_routes
 from .organizations.routes import organization_routes
 
 
@@ -29,7 +32,9 @@ def create_app() -> FastAPI:
     desktop = DesktopFlow(auth)
     app.include_router(auth_routes(auth, desktop))
     app.include_router(browser_routes(auth, desktop))
-    app.include_router(organization_routes(auth))
+    invitations = Invitations(auth, RecoveryMail.from_env())
+    app.include_router(organization_routes(auth, invitations))
+    app.include_router(invitation_routes(auth, invitations))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:

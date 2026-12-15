@@ -14,6 +14,7 @@ function bridge() {
     account: vi.fn().mockResolvedValue(null),
     session: vi.fn().mockResolvedValue(signedOut),
     context: vi.fn(),
+    openJoin: vi.fn().mockResolvedValue(undefined),
     signIn: vi.fn().mockResolvedValue(account),
     signOut: vi.fn().mockResolvedValue({ revoked: true }),
     cancel: vi.fn().mockResolvedValue(undefined),
@@ -55,6 +56,8 @@ it('shows the signed-in account and enterprise departments in settings', async (
   expect(await screen.findByText(account.email)).toBeTruthy()
   expect(await screen.findByText('甲企业 · 员工')).toBeTruthy()
   expect(screen.getByText('销售部')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '接受企业邀请' }))
+  expect(native.openJoin).toHaveBeenCalledTimes(1)
   expect(native.signIn).toHaveBeenCalledTimes(1)
 
   const settings = screen.getByRole('region', { name: '数字员工账号' })

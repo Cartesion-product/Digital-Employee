@@ -1,31 +1,114 @@
-"""Cross-client account context."""
+"""Enterprise APIs for the desktop and same-origin Web clients."""
 
+from secrets import compare_digest
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 
-from ..auth.browser import SESSION_COOKIE
+from ..auth.browser import BROWSER_COOKIE, SESSION_COOKIE
+from ..auth.limits import allow_attempt
 from ..auth.routes import access_token, bearer
+from ..auth.schemas import Account
 from ..auth.service import AuthService
+from ..errors import ApiError
 from .context import AccountContext, read_context
+from .invitations import InvitationCode, Invitations, InvitationView, InviteEmployee
+from .management import (
+    AuditView,
+    MemberChange,
+    MemberView,
+    TenantStatus,
+    change_member,
+    change_tenant_status,
+    leave,
+    tenant_audit,
+)
 
 
-def organization_routes(auth: AuthService) -> APIRouter:
+def organization_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["organizations"])
 
-    @router.get("/context")
-    def context(
+    def account_for(
         request: Request,
         response: Response,
         authorization: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-    ) -> AccountContext:
-        if "authorization" in request.headers:
-            account = auth.account(access_token(authorization))
-        else:
-            account = auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+    ) -> Account:
         response.headers["Cache-Control"] = "no-store"
+        if "authorization" in request.headers:
+            return auth.account(access_token(authorization))
+        if request.method != "GET":
+            cookie = request.cookies.get(BROWSER_COOKIE, "")
+            csrf = request.headers.get("X-Hermes-CSRF", "")
+            if not cookie or not compare_digest(cookie.encode(), csrf.encode()):
+                raise ApiError(403, "invalid_browser_request", "Refresh this page and try again")
+        return auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+
+    Identity = Annotated[Account, Depends(account_for)]
+
+    @router.get("/context")
+    def context(account: Identity) -> AccountContext:
         with auth.sessions() as db:
             return read_context(db, account)
+
+    @router.get("/invitations")
+    def list_invitations(account: Identity) -> list[InvitationView]:
+        return invitations.list_for(account)
+
+    @router.post("/invitations/preview")
+    def preview_invitation(body: InvitationCode, account: Identity) -> InvitationView:
+        allow_attempt(auth.sessions, (f"invitation:redeem:{account.id}", 20))
+        return invitations.preview(account, body.code)
+
+    @router.post("/invitations/{invitation_id}/accept")
+    def accept_invitation(
+        invitation_id: UUID, body: InvitationCode, account: Identity, request: Request
+    ) -> InvitationView:
+        allow_attempt(auth.sessions, (f"invitation:redeem:{account.id}", 20))
+        return invitations.accept(account, invitation_id, body.code, request.state.request_id)
+
+    @router.post("/tenants/{tenant_id}/invitations", status_code=201)
+    def issue_invitation(
+        tenant_id: UUID,
+        body: InviteEmployee,
+        account: Identity,
+        request: Request,
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")],
+    ) -> InvitationView:
+        allow_attempt(auth.sessions, (f"invitation:issue:{account.id}", 20))
+        return invitations.issue(account, tenant_id, body, key, request.state.request_id)
+
+    @router.post("/tenants/{tenant_id}/invitations/{invitation_id}/revoke")
+    def revoke_invitation(tenant_id: UUID, invitation_id: UUID, account: Identity, request: Request) -> InvitationView:
+        return invitations.revoke(account, tenant_id, invitation_id, request.state.request_id)
+
+    @router.patch("/tenants/{tenant_id}/members/{membership_id}")
+    def update_member(
+        tenant_id: UUID,
+        membership_id: UUID,
+        body: MemberChange,
+        account: Identity,
+        request: Request,
+    ) -> MemberView:
+        with auth.sessions.begin() as db:
+            return change_member(db, tenant_id, account.id, membership_id, body, request.state.request_id)
+
+    @router.post("/tenants/{tenant_id}/memberships/me/leave")
+    def leave_tenant(tenant_id: UUID, account: Identity, request: Request) -> MemberView:
+        with auth.sessions.begin() as db:
+            return leave(db, tenant_id, account.id, request.state.request_id)
+
+    @router.patch("/ops/tenants/{tenant_id}")
+    def update_tenant(tenant_id: UUID, body: TenantStatus, account: Identity, request: Request) -> TenantStatus:
+        with auth.sessions.begin() as db:
+            return change_tenant_status(db, tenant_id, account.id, body, request.state.request_id)
+
+    @router.get("/tenants/{tenant_id}/audit")
+    def list_audit(
+        tenant_id: UUID, account: Identity, limit: Annotated[int, Query(ge=1, le=100)] = 50
+    ) -> list[AuditView]:
+        with auth.sessions() as db:
+            return tenant_audit(db, tenant_id, account.id, limit)
 
     return router

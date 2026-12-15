@@ -71,7 +71,9 @@
 
 **首版成员策略**　每个账号至多一家有效企业，保留个人空间。迁移 `0004_org_context` 在 PostgreSQL 用部分唯一索引约束有效成员关系，并用复合外键限制部门层级及成员部门关联的企业范围。停用企业暂停权限，原成员关系继续保留。只有一个已分配且有效的部门时返回 `billing_department_id`。多部门员工开始企业任务时选择已授权的计费部门，运行中保持原归属。
 
-**邀请事务**　核对接收账号与邀请目标，确认申请人对邮箱的所有权。锁定邀请，复核状态和企业，建立成员与部门关联，更新接受信息并记录审计。同一接收人重复确认可取得原结果。最后一名管理员退出前在同一事务完成交接。个人空间在加入、调岗和退出时均保留。
+**邀请事务**　迁移 `0005_org_invites` 添加邮件验证时间、邀请、邀请部门和审计记录。邀请码只通过配置的 SMTP 发送，服务端保存摘要，有效期 7 天。预览及接受均核对邮箱和邀请码。只有已验证邮箱的账号可直接查询本人待处理邀请。接受时锁定账号、企业及邀请，核对状态后原子写入成员、部门和审计。同一接收人重复确认返回原成员关系。最后一名管理员退出、降级或移除前须先提升接任者。加入、调岗和退出均保留个人空间。
+
+**邮件重试**　创建员工邀请要求 `Idempotency-Key`，相同内容的重试返回原邀请。SMTP 投递在事务提交后进行，`delivery` 区分待发送、已发送和失败。当前可撤销失败邀请并用新业务键创建。运营重发与邮件状态页面在 M06 接续。
 
 ### 接口划分
 
@@ -79,7 +81,8 @@
 
 | 任务 | 建议接口 | 范围与验收 |
 | --- | --- | --- |
-| M05 | `GET /context`、`GET /invitations`、`POST /invitations/{id}/accept` | 当前用户、可用空间和本人邀请。验证邀请过期、重复接受和不同用户并发 |
+| M05 | `GET /context`、`GET /invitations`、`POST /invitations/preview`、`POST /invitations/{id}/accept` | 当前用户、可用空间和本人邀请。验证邮箱归属、过期、撤销、重复接受和并发接受 |
+| M05 | `POST T/invitations`、`POST T/invitations/{id}/revoke`、`PATCH T/members/{id}`、`POST T/memberships/me/leave`、`GET T/audit`、`PATCH /ops/tenants/{id}` | 企业管理员管理本企业成员与邀请，员工可退出，运营可停用或恢复企业。写入和审计同事务 |
 | M06 | `GET/POST /ops/tenants`、`GET/PATCH /ops/tenants/{id}`、`POST /ops/tenants/{id}/admin-invitations` | 租户与首位管理员。重复提交只产生一个租户，邮件失败可重试 |
 | M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |

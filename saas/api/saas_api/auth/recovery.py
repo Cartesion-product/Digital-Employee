@@ -46,14 +46,17 @@ class RecoveryMail:
                    os.environ.get("SAAS_SMTP_STARTTLS", "1") == "1")
 
     def send(self, recipient: str, token: str, *, desktop_flow: UUID | None = None) -> None:
-        message = EmailMessage()
-        message["From"] = self.sender
-        message["To"] = recipient
-        message["Subject"] = "Reset your Hermes password"
         link = f"{self.origin}/account/reset?token={token}"
         if desktop_flow is not None:
             link += f"&desktop_flow={desktop_flow}"
-        message.set_content(f"Reset your password: {link}\nExpires in 30 minutes.")
+        self.deliver(recipient, "Reset your Hermes password", f"Reset your password: {link}\nExpires in 30 minutes.")
+
+    def deliver(self, recipient: str, subject: str, body: str) -> None:
+        message = EmailMessage()
+        message["From"] = self.sender
+        message["To"] = recipient
+        message["Subject"] = subject
+        message.set_content(body)
         with SMTP(self.host, self.port, timeout=5) as smtp:
             if self.starttls:
                 smtp.starttls(context=create_default_context())
@@ -95,6 +98,7 @@ class Recovery:
             if reset is None or reset.expires_at <= now or reset.token_digest != token_digest:
                 raise ApiError(400, "invalid_reset", "Reset link is invalid or expired")
             identity.password_hash = self.auth.passwords.hash(password.get_secret_value())
+            identity.verified_at = now
             db.delete(reset)
             db.execute(update(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
                        .values(revoked_at=now, revocation_reason="password_reset"))

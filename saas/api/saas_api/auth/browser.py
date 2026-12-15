@@ -167,7 +167,8 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 + (f"<p>部门：{departments}</p>" if departments else "")
             )
         scopes = f"<p>{escape(account.email)}</p><p>个人空间</p>{enterprise}"
-        return show(request, "你的账号", "/account/logout", scopes, "退出登录")
+        return show(request, "你的账号", "/account/logout", scopes, "退出登录",
+                    '<nav><a href="/join">接受企业邀请</a></nav>')
 
     @router.get("/account/login")
     def login_page(request: Request):
