@@ -57,6 +57,7 @@ import { openFreeTierSignIn } from '@/store/free-tier-sign-in'
 import { $gateway } from '@/store/gateway'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $profileRailVisible } from '@/store/profile-rail-prefs'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import {
   $activeSessionId,
   $busy,
@@ -290,7 +291,8 @@ export function useStatusbarItems({
   // The chip is the standing invitation to sign in. It rests while a guided
   // setup is running, so the chat the user is in has no second call to action,
   // and comes back when the setup ends.
-  const freeTierSignInOpen = useStore($freeTierSignInOpen)
+  const legacySignInOpen = useStore($freeTierSignInOpen)
+  const freeTierSignInOpen = legacySignInOpen && !productSaaSAccountEnabled()
   const trialModel = freeTierTrialModel(freeTier)
   const apiRequestScope = useStore($apiRequestScope)
   const updateStatus = useStore($updateStatus)
@@ -472,7 +474,7 @@ export function useStatusbarItems({
     () => planGaugeFromPlanUsage(cachedModelOptions?.providers.find(provider => provider.slug === 'nous')?.plan_usage),
     [cachedModelOptions]
   )
-  const planGauge = currentUsage.plan_gauge ?? accountPlanGauge
+  const planGauge = productSaaSAccountEnabled() ? null : currentUsage.plan_gauge ?? accountPlanGauge
   const planUsed = planGauge ? Math.min(1, Math.max(0, planGauge.used_bp / 10_000)) : 0
   const tokensPerSecond = tokensPerSecondLabel(currentUsage)
 

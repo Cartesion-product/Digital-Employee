@@ -1,106 +1,110 @@
-import { useEffect, useState } from 'react'
+import { useStore } from '@nanostores/react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { saasAccountController } from '@/store/saas-account'
 
-import type { SaaSAccount } from '../../../electron/saas-account-types'
+const notices = {
+  cancelled: '已取消登录。你可以重新发起授权。',
+  failed: '登录未完成。请检查授权后重试。',
+  offline: '账号服务暂不可用，请检查网络或服务地址后重试。',
+  'local-only': '已退出本机。服务端会话尚未撤销。'
+}
 
-export function SaaSAccountSettings() {
-  const bridge = window.hermesDesktop?.saasAccount
-  const [account, setAccount] = useState<SaaSAccount | null>(null)
-  const [busy, setBusy] = useState<'load' | 'login' | 'logout' | null>('load')
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
+type Controller = NonNullable<ReturnType<typeof saasAccountController>>
 
-  useEffect(() => {
-    if (!bridge) {
-      return
-    }
-    let active = true
-    void bridge
-      .account()
-      .then(
-        value => {
-          if (active) {
-            setAccount(value)
-          }
-        },
-        () => {
-          if (active) {
-            setError('暂时无法读取账号，请确认 SaaS 服务已启动。')
-          }
-        }
-      )
-      .finally(() => {
-        if (active) {
-          setBusy(null)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [bridge, retry])
+function AccountControls({ controller }: { controller: Controller }) {
+  const { phase, account, notice } = useStore(controller.state)
 
-  if (!bridge) {
-    return null
-  }
-
-  const act = async (action: 'login' | 'logout') => {
-    setError('')
-    setBusy(action)
-    try {
-      if (action === 'login') {
-        setAccount(await bridge.signIn())
-      } else {
-        await bridge.signOut()
-        setAccount(null)
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (message.includes('saas_account_cancelled')) {
-        setError('已取消登录。你可以重新发起授权。')
-      } else if (message.includes('saas_account_unavailable')) {
-        setError('账号服务暂不可用，请检查网络或服务地址后重试。')
-      } else {
-        setError(action === 'login' ? '登录未完成。请返回浏览器检查授权，或重新登录。' : '退出失败，请重试。')
-      }
-    } finally {
-      setBusy(null)
-    }
-  }
+  const busy = phase === 'reading' || phase === 'waiting' || phase === 'signing-out'
 
   return (
-    <section aria-label="数字员工账号" className="mb-6 space-y-3">
+    <section aria-label="数字员工账号" className="space-y-3">
       <h2 className="text-base font-semibold">数字员工账号</h2>
-      <p className="text-sm text-muted-foreground">
-        {account?.email ?? (busy === 'load' ? '正在读取账号…' : '登录后可使用个人空间。')}
+      <p aria-live="polite" className="text-sm text-muted-foreground">
+        {account?.email ??
+          {
+            reading: '正在读取账号…',
+            waiting: '请在系统浏览器中完成授权。',
+            reauthorize: '登录已过期，请重新授权。',
+            'signing-out': '正在退出…',
+            'signed-out': '登录后可使用个人空间。',
+            'signed-in': '已登录。',
+            unavailable: '暂时无法连接账号服务。'
+          }[phase]}
       </p>
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
+      {notice && (
+        <p className="text-sm text-muted-foreground" role="status">
+          {notices[notice]}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy !== null} onClick={() => void act(account ? 'logout' : 'login')}>
-          {account ? '退出数字员工账号' : '在浏览器中登录'}
-        </Button>
-        {busy === 'login' && (
-          <Button onClick={() => void bridge.cancel()} variant="outline">
-            取消
+        {phase === 'waiting' && (
+          <Button onClick={() => void controller.cancel()} variant="outline">
+            取消授权
           </Button>
         )}
-        {error && !busy && (
-          <Button
-            onClick={() => {
-              setError('')
-              setBusy('load')
-              setRetry(value => value + 1)
-            }}
-            variant="outline"
-          >
-            重试读取
+        {!busy && !account && phase !== 'unavailable' && (
+          <Button onClick={() => void controller.signIn()}>
+            {phase === 'reauthorize' ? '重新授权' : '在浏览器中登录'}
           </Button>
+        )}
+        {!busy && account && <Button onClick={() => void controller.signOut()}>退出数字员工账号</Button>}
+        {phase === 'unavailable' && (
+          <>
+            <Button onClick={() => void controller.read(true)} variant="outline">
+              重试连接
+            </Button>
+            <Button onClick={() => void controller.signOut(true)} variant="outline">
+              仅退出本机
+            </Button>
+          </>
         )}
       </div>
     </section>
+  )
+}
+
+export function SaaSAccountSettings() {
+  const controller = saasAccountController()
+  return controller ? <AccountControls controller={controller} /> : null
+}
+
+export function SaaSAccountStartup({ children }: { children: ReactNode }) {
+  const controller = saasAccountController()
+  return controller ? <Startup controller={controller}>{children}</Startup> : children
+}
+
+function Startup({ controller, children }: { controller: Controller; children: ReactNode }) {
+  const { phase, account } = useStore(controller.state)
+  const [continueLocal, setContinueLocal] = useState(false)
+  useEffect(() => {
+    const refresh = () => {
+      void controller.read()
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    const timer = window.setInterval(refresh, 60_000)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      window.clearInterval(timer)
+    }
+  }, [controller])
+
+  if (account || continueLocal) {
+    return children
+  }
+
+  return (
+    <main className="grid min-h-screen place-items-center p-8">
+      <div className="w-full max-w-sm space-y-6">
+        <AccountControls controller={controller} />
+        {phase !== 'reading' && phase !== 'waiting' && phase !== 'signing-out' && (
+          <Button onClick={() => setContinueLocal(true)} variant="outline">
+            继续使用本机功能
+          </Button>
+        )}
+      </div>
+    </main>
   )
 }

@@ -8,6 +8,7 @@ import type { AnalyticsResponse, SessionInfo } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/icons'
 import { $activeConnectionId } from '@/store/connections'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { type SimplifiedAgent, useSimplifiedAgents, useSimplifiedOwner } from '../../chat/sidebar/use-simplified-agents'
@@ -123,7 +124,8 @@ export function UsageSettings() {
   const { agents } = useSimplifiedAgents(EMPTY_SESSIONS)
   const [period, setPeriod] = useState<UsagePeriod>(30)
   const [agentId, setAgentId] = useState(ALL_AGENTS)
-  const billing = useBillingState(portal)
+  const showPortalBilling = portal && !productSaaSAccountEnabled()
+  const billing = useBillingState(showPortalBilling)
   const billingData = billing.data?.ok ? billing.data.data : undefined
   const billingUrl = billingData?.portal_url ?? FALLBACK_PORTAL_BILLING_URL
 
@@ -169,7 +171,7 @@ export function UsageSettings() {
           </div>
           <div className="global-settings-card-body usage-settings-panel">
             <UsagePanel error={error} loading={loading} onRefresh={refresh} period={period} usage={usage} />
-            <Button
+            {showPortalBilling && <Button
               className="mt-3 text-(--portal-text-brand)"
               onClick={() => openExternal(billingUrl)}
               size="xs"
@@ -178,7 +180,7 @@ export function UsageSettings() {
             >
               {cc.portalBilling}
               <ExternalLink className="size-3.5" />
-            </Button>
+            </Button>}
           </div>
         </SettingsCard>
       </SettingsOverview>

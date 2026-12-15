@@ -31,6 +31,7 @@ import { Codecs, persistentAtom } from '@/lib/persisted'
 import { openCommandPalettePage } from '@/store/command-palette'
 import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 
 import { useAgentSettingsEditorCopy } from '../agent-settings/settings-copy'
 import { agentSettingsHref } from '../agent-settings/settings-routes'
@@ -140,6 +141,7 @@ export function SettingsHome() {
   const navigate = useNavigate()
   // A Webapp Hermes Cloud serves is backup only: that tab IS a cloud agent (settings/index.tsx).
   const cloudServed = servedByHermesCloud()
+  const hasProductAccount = productSaaSAccountEnabled()
   const backupLabel = cloudServed ? t.settings.nav.backupOnly : t.settings.nav.backup
 
   const openTab = (tab: string) => void navigate(`${SETTINGS_ROUTE}?tab=${tab}`)
@@ -162,10 +164,10 @@ export function SettingsHome() {
       rows: [
         {
           id: 'billing',
-          label: labels.billing,
-          description: copy.rows.billing,
+          label: hasProductAccount ? '数字员工账号' : labels.billing,
+          description: hasProductAccount ? '管理登录和个人空间。' : copy.rows.billing,
           icon: Users,
-          onSelect: () => openTab('billing')
+          onSelect: () => openTab(hasProductAccount ? 'saas-account' : 'billing')
         },
         {
           id: 'usage',

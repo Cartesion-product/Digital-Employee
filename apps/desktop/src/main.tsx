@@ -34,6 +34,7 @@ import { HashRouter } from 'react-router'
 import App from './app'
 import { scheduleTerminalWorkspacePreload } from './app/right-sidebar/terminal/persistent'
 import { startTerminalFontPrewarm } from './app/right-sidebar/terminal/terminal-font'
+import { SaaSAccountStartup } from './app/settings/saas-account-settings'
 import { installTitlebarBandProperty } from './app/shell/use-touch-titlebar'
 import { RootErrorBoundary } from './components/error-boundary'
 import { HapticsProvider } from './components/haptics-provider'
@@ -53,7 +54,7 @@ import { installShellAttribute } from './store/shell-variant'
 import { installSidebarSnapshotBoot } from './store/sidebar-snapshot'
 import { installVisitorAccess } from './store/visitor-access'
 import { redialAfterNousSignIn } from './store/window-machine-redial'
-import { isAuxiliaryWindow } from './store/windows'
+import { isAuxiliaryWindow, isMainWindow } from './store/windows'
 import { ThemeProvider } from './themes/context'
 
 installClipboardShim()
@@ -157,7 +158,7 @@ if (winParam === 'overlay') {
                     both freeze for seconds despite the main thread being free.
                     Disabling transitions makes navigate() commit at default priority. */}
                   <HashRouter useTransitions={false}>
-                    <App />
+                    {isMainWindow() ? <SaaSAccountStartup><App /></SaaSAccountStartup> : <App />}
                   </HashRouter>
                 </RootTooltipProvider>
               </HapticsProvider>

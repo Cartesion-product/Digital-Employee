@@ -5,7 +5,7 @@ import path from 'node:path'
 import { app, ipcMain, safeStorage, shell } from 'electron'
 
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
-import type { SaaSAccount } from './saas-account-types'
+import type { SaaSAccount, SaaSSession } from './saas-account-types'
 
 interface Tokens {
   access_token: string
@@ -99,14 +99,15 @@ function bearer(tokens: Tokens) {
   return { Authorization: 'Bearer ' + tokens.access_token }
 }
 
-let refresh: Promise<SaaSAccount | null> | undefined
-async function currentAccount(): Promise<SaaSAccount | null> {
+let refresh: Promise<SaaSSession> | undefined
+let signingOut: Promise<{ revoked: boolean }> | undefined
+async function currentSession(): Promise<SaaSSession> {
   const tokens = readTokens()
   if (!tokens) {
-    return null
+    return { account: null, needsAuthorization: false }
   }
   try {
-    return await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) })
+    return { account: await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) }), needsAuthorization: false }
   } catch (error) {
     if (!(error instanceof ResponseError) || error.status !== 401) {
       throw error
@@ -115,18 +116,23 @@ async function currentAccount(): Promise<SaaSAccount | null> {
   try {
     const replacement = await tokenRequest('/auth/refresh', { refresh_token: tokens.refresh_token })
     saveTokens(replacement)
-    return await request<SaaSAccount>('/auth/me', { headers: bearer(replacement) })
+    return {
+      account: await request<SaaSAccount>('/auth/me', { headers: bearer(replacement) }),
+      needsAuthorization: false
+    }
   } catch (error) {
     if (!(error instanceof ResponseError) || error.status !== 401) {
       throw error
     }
-    rmSync(storagePath(), { force: true })
-    return null
+    return { account: null, needsAuthorization: true }
   }
 }
 
-function account() {
-  refresh ??= currentAccount().finally(() => {
+function session(): Promise<SaaSSession> {
+  if (signingOut) {
+    return signingOut.then(() => session())
+  }
+  refresh ??= currentSession().finally(() => {
     refresh = undefined
   })
   return refresh
@@ -134,8 +140,8 @@ function account() {
 
 let pending: AbortController | undefined
 async function signIn(): Promise<SaaSAccount> {
-  if (pending) {
-    throw new Error('A sign-in is already in progress')
+  if (pending || signingOut) {
+    throw new Error('An account operation is already in progress')
   }
   assertStorage()
   const base = origin()
@@ -221,11 +227,14 @@ async function signIn(): Promise<SaaSAccount> {
   }
 }
 
-async function signOut() {
-  if (refresh) {
-    await refresh
+async function finishSignOut(localOnly: boolean) {
+  if (pending) {
+    throw new Error('Cancel the current authorization first')
   }
-  const tokens = readTokens()
+  if (refresh) {
+    await refresh.catch(() => undefined)
+  }
+  const tokens = localOnly ? null : readTokens()
   if (tokens) {
     try {
       await request('/auth/logout', { method: 'POST', headers: bearer(tokens) })
@@ -236,16 +245,33 @@ async function signOut() {
     }
   }
   rmSync(storagePath(), { force: true })
+  return { revoked: !localOnly }
+}
+
+function signOut(localOnly: boolean) {
+  signingOut ??= finishSignOut(localOnly).finally(() => {
+    signingOut = undefined
+  })
+  return signingOut
 }
 
 export function registerSaaSAccount(ownsWindow: (sender: Electron.WebContents) => boolean) {
-  const actions = { account, signIn, cancel: () => pending?.abort(), signOut }
+  ipcMain.on('hermes:saas-account:enabled', event => {
+    event.returnValue = Boolean(process.env.HERMES_SAAS_ORIGIN || process.env.HERMES_DESKTOP_DEV_SERVER)
+  })
+  const actions = {
+    account: async () => (await session()).account,
+    session,
+    signIn,
+    cancel: () => pending?.abort(),
+    signOut: (localOnly: boolean) => signOut(localOnly === true)
+  }
   for (const [action, handler] of Object.entries(actions)) {
-    ipcMain.handle('hermes:saas-account:' + action, event => {
+    ipcMain.handle('hermes:saas-account:' + action, (event, localOnly?: unknown) => {
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !ownsWindow(event.sender)) {
         throw new Error('Invalid Hermes account request')
       }
-      return handler()
+      return handler(localOnly === true)
     })
   }
 }

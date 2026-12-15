@@ -32,10 +32,12 @@ const uiPreferencesSnapshot = ipcRenderer.sendSync('hermes:ui-preferences:snapsh
 
 contextBridge.exposeInMainWorld('hermesDesktop', {
   saasAccount: {
+    enabled: ipcRenderer.sendSync('hermes:saas-account:enabled') === true,
+    session: () => ipcRenderer.invoke('hermes:saas-account:session'),
     account: () => ipcRenderer.invoke('hermes:saas-account:account'),
     signIn: () => ipcRenderer.invoke('hermes:saas-account:signIn'),
     cancel: () => ipcRenderer.invoke('hermes:saas-account:cancel'),
-    signOut: () => ipcRenderer.invoke('hermes:saas-account:signOut')
+    signOut: (localOnly?: boolean) => ipcRenderer.invoke('hermes:saas-account:signOut', localOnly)
   },
 
   glassSupported: translucencySupport?.glass === true,

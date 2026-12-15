@@ -45,6 +45,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { recordFeatureUse, settingsArea } from '@/store/desktop-metrics'
 import { bindingsFor } from '@/store/keybinds'
 import { $localModelsEnabled } from '@/store/local-models-flag'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { $settingsScopeProfile } from '@/store/settings-scope'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -105,6 +106,7 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   'vault',
   'notifications',
   'billing',
+  'saas-account',
   'usage',
   'system',
   'sessions',
@@ -444,8 +446,9 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   const [providerView, setProviderView] = useRouteEnumParam<ProviderView>('pview', PROVIDER_VIEWS, 'accounts')
   const [keysView] = useRouteEnumParam<KeysView>('kview', KEYS_VIEWS, 'tools')
   const [billingView] = useRouteEnumParam<BillingSubView>('bview', BILLING_VIEWS, 'overview')
-  const billingState = useBillingState()
-  const subscriptionState = useSubscriptionState()
+  const hasProductAccount = productSaaSAccountEnabled()
+  const billingState = useBillingState(!hasProductAccount)
+  const subscriptionState = useSubscriptionState(!hasProductAccount)
   const billingPresentation = deriveBillingView(billingState.data, subscriptionState.data)
   const canViewPlans = billingPresentation.status === 'normal' && Boolean(billingPresentation.plan?.action)
 
@@ -535,7 +538,13 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
             label: t.settings.nav.notifications,
             onSelect: () => setActiveView('notifications')
           },
-          {
+          ...(hasProductAccount ? [{
+            active: activeView === 'saas-account' || activeView === 'billing',
+            icon: codiconIcon('account'),
+            id: 'saas-account',
+            label: '数字员工账号',
+            onSelect: () => setActiveView('saas-account')
+          }] : [{
             active: activeView === 'billing',
             children: [
               {
@@ -561,7 +570,7 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
             id: 'billing',
             label: t.settings.nav.billing,
             onSelect: () => setActiveView('billing')
-          },
+          }]),
           // Redesign-only destinations: the Command Center's Usage and System pages, folded into
           // Settings. Classic keeps them where they are.
           ...redesignDestinationGroups(simplified, t, activeView, setActiveView),
@@ -722,6 +731,7 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
       activeView,
       billingView,
       canViewPlans,
+      hasProductAccount,
       keysView,
       plugins,
       providerView,
@@ -801,11 +811,10 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
     />
   ) : activeView === 'keys' ? (
     <KeysSettings onViewChange={openKeysView} view={keysView} />
+  ) : activeView === 'saas-account' || (activeView === 'billing' && hasProductAccount) ? (
+    <SaaSAccountSettings />
   ) : activeView === 'billing' ? (
-    <>
-      <SaaSAccountSettings />
-      <BillingSettings />
-    </>
+    <BillingSettings />
   ) : RedesignSettingsPage ? (
     <RedesignSettingsPage />
   ) : activeView === 'web-access' ? (

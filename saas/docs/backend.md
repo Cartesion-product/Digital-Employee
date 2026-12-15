@@ -10,6 +10,7 @@
 - [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。当前迁移头是 `0003_browser_auth`。
 - 已有 [用户与认证模型](../api/saas_api/models.py) 和 [浏览器相关模型](../api/saas_api/auth/browser_models.py)。`users.id` 是稳定用户标识，邮箱归 `password_identities`，`personal_workspaces.user_id` 唯一。保留个人空间主键和现有会话关系，新增表通过增量迁移引入。
 - [JSON 路由](../api/saas_api/auth/routes.py) 提供 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/refresh`、`POST /auth/logout` 和 `POST /auth/desktop/token`。注册与查询账号返回 `id`、`email`、`personal_workspace_id`。保持该结构兼容已有桌面类型。
+- 桌面在启动、窗口获焦及定期校验时复用 `/auth/me`，访问令牌失效后尝试 `/auth/refresh`。在线退出复用 `/auth/logout`，仅退出本机只清除本机凭据。M04b 无新增接口或迁移。
 - [浏览器路由](../api/saas_api/auth/browser.py) 提供 `/account/*` 表单和 `/oauth/authorize`。浏览器通过 Cookie 识别用户。当前 Web 会话有效期为 15 分钟，桌面和 API 登录的访问有效期为 15 分钟、会话上限为 30 天，见[会话服务](../api/saas_api/auth/service.py)。
 - [统一错误结构](../api/saas_api/errors.py) 为 `{"error":{"code":"…","message":"…"},"request_id":"…"}`。`X-Request-ID` 是单次 HTTP 请求的追踪号。跨请求的订单、计费与重试需要持久的业务标识。
 

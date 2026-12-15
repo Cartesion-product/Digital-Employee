@@ -18,6 +18,7 @@ import type { AppHandoffStatus, FreeTierStatus, OAuthPollResponse } from '@/type
 import { type FreeTierRequester, NOUS_PROVIDER_ID, refreshFreeTierStatus } from './free-tier'
 import { $localModelOfferPending } from './local-model-offer'
 import { onboardingSurfaceActive } from './onboarding-presence'
+import { productSaaSAccountEnabled } from './saas-account'
 
 /** Why a sign-in ended without tokens. Each maps to one ruled screen:
  *  `busy` (the account service asked for a short wait — a busy account, a
@@ -116,7 +117,7 @@ const fail = (kind: FreeTierSignInFailure, message: null | string = null, retryA
  *  gateway requester and drives the flow. Re-entrant by design: a second click
  *  while a sign-in is already on screen must not restart it. */
 export function openFreeTierSignIn() {
-  if ($freeTierSignIn.get().status === 'closed') {
+  if (!productSaaSAccountEnabled() && $freeTierSignIn.get().status === 'closed') {
     set({ status: 'requested' })
   }
 }
@@ -174,6 +175,9 @@ function dueOffer(status: FreeTierStatus | null): { dueIn: number; kind: FreeTie
  * call simply waits for the next.
  */
 export function syncFreeTierOffer(status: FreeTierStatus | null, requestGateway: FreeTierRequester) {
+  if (productSaaSAccountEnabled()) {
+    return
+  }
   // A re-sync on the same read (an onboarding change) keeps its running timer, so it is not pushed back.
   if (offerTimer !== null && status === offerTimerFor && offerTimerRoute()) {
     return

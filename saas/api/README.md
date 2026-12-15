@@ -60,7 +60,7 @@ curl.exe -i http://127.0.0.1:8010/health/ready
 
 API 启动后打开 http://127.0.0.1:8010/account/login。注册、登录、退出和找回密码页面由同一 FastAPI 进程提供。Web 登录使用 HttpOnly 会话 Cookie，桌面登录使用单独的 PKCE 会话。
 
-桌面开发版打开「设置 → 账单」里的「数字员工账号」，选择「在浏览器中登录」。在浏览器完成授权后，点「返回桌面客户端」。本地默认连接 `http://127.0.0.1:8010`，部署时在 Electron 进程中设置 `HERMES_SAAS_ORIGIN` 为服务的 HTTPS 源地址。本机系统安全存储加密桌面令牌。
+桌面开发版首次启动会显示「数字员工账号」，也可从「设置 → 数字员工账号」打开。选择「在浏览器中登录」。在浏览器完成授权后，点「返回桌面客户端」。本地默认连接 `http://127.0.0.1:8010`，部署时在 Electron 进程中设置 `HERMES_SAAS_ORIGIN` 为服务的 HTTPS 源地址。本机系统安全存储加密桌面令牌。
 
 桌面协议使用 `client_id=hermes-desktop`、`S256` 和随机端口的 `http://127.0.0.1:<port>/auth/callback`。客户端验证回调 `state`，向 `POST /auth/desktop/token` 提交 `client_id`、`redirect_uri`、`code` 和 `code_verifier`。授权码可用 2 分钟，仅可成功兑换一次。
 

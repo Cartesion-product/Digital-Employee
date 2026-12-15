@@ -38,6 +38,7 @@ import {
 } from '@/store/onboarding'
 import { $setupGuidePhase } from '@/store/onboarding-phase'
 import { $onboardingSurfaces, onboardingSurfaceActive } from '@/store/onboarding-presence'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { $guideRecovery, $guideSuspended, suspendOnboarding } from '@/store/setup-guide'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { usePortalShell } from '@/store/shell-variant'
@@ -421,7 +422,8 @@ export function DesktopOnboardingOverlay({
   // The free-tier intro owns the overlay while it is up: the app is already
   // configured, so there is no picker to show and no runtime gate to wait on.
   // A manual open (the user asked for the picker) outranks it.
-  const freeTierIntro = onboarding.freeTierReady && !onboarding.manual && flow.status === 'idle'
+  const productAccount = productSaaSAccountEnabled()
+  const freeTierIntro = !productAccount && onboarding.freeTierReady && !onboarding.manual && flow.status === 'idle'
   const ready = freeTierIntro || onboarding.manual || (enabled && onboarding.configured === false)
   const showPicker = !freeTierIntro && (flow.status === 'idle' || flow.status === 'success')
   // The final "you're in" screen drops the card chrome and floats centered on
@@ -433,7 +435,7 @@ export function DesktopOnboardingOverlay({
       {showPicker || !ready ? <Header page={!onboarding.manual} /> : null}
       <div className="onboarding-body grid gap-3 p-5">
         {reason ? <ReasonNotice reason={reason} /> : null}
-        {ready && showPicker && !freeTierIntro && !onboarding.manual ? <FreeTierSetupNotice ctx={ctx} /> : null}
+        {!productAccount && ready && showPicker && !freeTierIntro && !onboarding.manual ? <FreeTierSetupNotice ctx={ctx} /> : null}
         {ready ? (
           freeTierIntro ? (
             <FreeTierReadyPanel
@@ -638,7 +640,11 @@ export function Picker({ ctx }: { ctx: OnboardingContext }) {
     setOnboardingMode('apikey')
   }
 
-  const ordered = useMemo(() => (providers ? sortProviders(providers) : []), [providers])
+  const productFirstRun = productSaaSAccountEnabled() && !manual
+  const ordered = useMemo(() => {
+    const rows = providers ? sortProviders(providers) : []
+    return productFirstRun ? rows.filter(provider => provider.id !== FEATURED_ID) : rows
+  }, [providers, productFirstRun])
   const hasOauth = ordered.length > 0
   const apiKeyOptions = useApiKeyCatalog(ctx.scope)
   const select = (p: OAuthProvider) => void startProviderOAuth(p, ctx)
@@ -756,7 +762,8 @@ function KeyFormStep({
   onSelect: (provider: OAuthProvider) => void
   providers: OAuthProvider[]
 }) {
-  const nous = localEndpoint ? null : (providers.find(p => p.id === FEATURED_ID) ?? NOUS_FALLBACK)
+  const nous = localEndpoint || (productSaaSAccountEnabled() && !manual)
+    ? null : (providers.find(p => p.id === FEATURED_ID) ?? NOUS_FALLBACK)
 
   return (
     <div className="grid gap-3">
