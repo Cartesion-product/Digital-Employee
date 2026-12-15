@@ -13,6 +13,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { type ComponentProps, type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
+import { SaaSSpaceIndicator } from '@/app/settings/saas-space-indicator'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { StartupOverlay } from '@/components/boot-failure-overlay'
 import { ExternalOpenFailedDialog } from '@/components/external-open-failed-dialog'
@@ -49,10 +50,12 @@ import {
   $sessionListProfileScope,
   type AgentProfileRoute,
   ALL_PROFILES,
-  normalizeProfileKey
+  normalizeProfileKey,
+  refreshProfiles
 } from '@/store/profile'
 import { $startWorkSessionRequest, followActiveSessionCwd } from '@/store/projects'
 import { $backendRestartRequest, $routeRequest } from '@/store/recovery-requests'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 import {
   $activeSessionId,
   $connection,
@@ -474,6 +477,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   const activeGatewayProfile = useStore($activeGatewayProfile)
   const profileScope = useStore($profileScope)
   const sessionListProfileScope = useStore($sessionListProfileScope)
+  const saasScope = useStore($saasProfileScope)
   const boot = useStore($desktopBoot)
 
   const routedSessionId = routeSessionId(location.pathname)
@@ -565,7 +569,13 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   )
 
   const { loadMoreMessagingForPlatform, loadMoreSessions, refreshCronJobs, refreshMessagingSessions, refreshSessions } =
-    useSessionListActions({ profileScope: sessionListProfileScope })
+    useSessionListActions({ profileScope: saasScope ? 'all' : sessionListProfileScope })
+  useEffect(() => {
+    if (saasScope !== undefined && gatewayState === 'open') {
+      void refreshProfiles().catch(() => undefined)
+      void refreshSessions().catch(() => undefined)
+    }
+  }, [saasScope, gatewayState, refreshSessions])
 
   const { changeSessionCwd, refreshProjectBranch } = useCwdActions({
     activeSessionIdRef,
@@ -1314,6 +1324,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
 
         {/* The full real overlay set (mirrors DesktopController's `overlays`). */}
         <RemoteDisplayBanner />
+        {!isHudWindow() && !isBrowserWindow() && <SaaSSpaceIndicator />}
         <MainWindowOverlays
           enabled={gatewayState === 'open'}
           onCompleted={() => {

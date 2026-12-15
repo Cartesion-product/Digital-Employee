@@ -1,4 +1,5 @@
-import { readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 
@@ -6,8 +7,11 @@ import { ipcMain, safeStorage, shell } from 'electron'
 
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
-import type { SaaSAccount, SaaSAccountContext, SaaSSession } from './saas-account-types'
-import { createSaaSSpaceController, createSaaSSpaceStorage } from './saas-spaces'
+import type {
+  SaaSAccount, SaaSAccountContext, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
+  SaaSStartedTask, SaaSTaskOwner
+} from './saas-account-types'
+import { createSaaSSpaceController, createSaaSSpaceStorage, selectionFrom } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
 interface Tokens {
@@ -358,6 +362,91 @@ export function registerSaaSAccount(
     return spaces
   }
 
+  function enterpriseProfilePrefix(userId: string, space: Extract<SaaSSpaceSelection, { kind: 'enterprise' }>) {
+    return 'saas-tenant-' + createHash('sha256')
+      .update(JSON.stringify([userId, space.tenant_id, space.membership_id]))
+      .digest('hex').slice(0, 20) + '-'
+  }
+
+  function profileScope(snapshot: SaaSSpaceSnapshot): SaaSSpaceSnapshot {
+    return snapshot.selection.kind === 'enterprise'
+      ? { ...snapshot, profile_prefix: enterpriseProfilePrefix(snapshot.context.user_id, snapshot.selection) }
+      : snapshot
+  }
+
+  const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+  async function startTask(value?: unknown): Promise<SaaSStartedTask> {
+    if (!value || typeof value !== 'object' || !('request_id' in value) ||
+        !('user_id' in value) || !('space' in value) || !('profile' in value) ||
+        typeof value.request_id !== 'string' || !taskIdPattern.test(value.request_id) ||
+        typeof value.profile !== 'string' || value.profile.length > 128) {
+      throw new Error('Invalid workspace task')
+    }
+
+    const space = selectionFrom(value.space)
+    const current = await session()
+    const saved = readTokens()
+    if (signingOut || restarting || !saved || !current.account ||
+        current.offline || current.workspace !== 'ready' || current.account.id !== value.user_id) {
+      throw new Error('saas_account_unavailable')
+    }
+
+    const owner = await request<SaaSTaskOwner>('/api/v1/tasks', {
+      method: 'POST',
+      headers: { ...bearer(saved.tokens), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: value.request_id, space })
+    })
+    if (signingOut || restarting || owner.user_id !== current.account.id ||
+        JSON.stringify(selectionFrom(owner.space)) !== JSON.stringify(space) ||
+        owner.payer_id !== (space.kind === 'personal' ? current.account.personal_workspace_id : space.tenant_id)) {
+      throw new Error('The workspace changed while preparing the task')
+    }
+    if (space.kind === 'personal') {
+      return { owner, profile: value.profile }
+    }
+    const prefix = enterpriseProfilePrefix(owner.user_id, space)
+    const sameProfileScope = value.profile.startsWith(prefix) && /^[a-f0-9]{20}$/.test(value.profile.slice(prefix.length))
+    const logicalProfile = value.profile.startsWith('saas-tenant-') ? 'default' : value.profile
+    const profile = sameProfileScope
+      ? value.profile
+      : prefix + createHash('sha256').update(logicalProfile).digest('hex').slice(0, 20)
+    return { owner, profile }
+  }
+
+  function bindTask(value?: unknown) {
+    assertSaaSWorkspaceAccess()
+    const record = value as Partial<SaaSSessionTask> | undefined
+    if (!workspaceStorage || !workspaceStorage.bootKey || signingOut || restarting || !record ||
+        typeof record.taskId !== 'string' || !taskIdPattern.test(record.taskId) ||
+        typeof record.sessionId !== 'string' || !record.sessionId || record.sessionId.length > 256 ||
+        typeof record.profile !== 'string' || record.profile.length > 128 ||
+        (record.connectionId !== null && (typeof record.connectionId !== 'string' || record.connectionId.length > 256))) {
+      throw new Error('Invalid session task binding')
+    }
+    const key = createHash('sha256').update(JSON.stringify([record.connectionId, record.profile, record.sessionId]))
+      .digest('hex')
+    const file = path.join(workspaceStorage.scope, 'saas-tasks', key + '.json')
+    let previous: SaaSSessionTask | undefined
+    try {
+      previous = JSON.parse(readFileSync(file, 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error
+      }
+    }
+    if (previous) {
+      if (previous.taskId !== record.taskId) {
+        throw new Error('This session already has a different task owner')
+      }
+      return
+    }
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    writeSecretFileAtomic(file, JSON.stringify({
+      connectionId: record.connectionId, profile: record.profile, sessionId: record.sessionId, taskId: record.taskId
+    }))
+  }
+
   async function openWorkspace(decision?: unknown) {
     if (!workspace || pending || signingOut) {
       throw new Error('The workspace cannot be changed now')
@@ -400,9 +489,11 @@ export function registerSaaSAccount(
     account: async () => (await session()).account,
     session,
     context,
-    space: () => spaceController().read(),
-    selectSpace: (selection: unknown) => spaceController().select(selection),
-    leaveEnterprise: () => spaceController().leaveEnterprise(),
+    space: () => spaceController().read().then(profileScope),
+    selectSpace: (selection: unknown) => spaceController().select(selection).then(profileScope),
+    leaveEnterprise: () => spaceController().leaveEnterprise().then(profileScope),
+    startTask,
+    bindTask,
     openJoin: async () => {
       assertSaaSWorkspaceAccess()
       await shell.openExternal(new URL('/join', origin()).toString())

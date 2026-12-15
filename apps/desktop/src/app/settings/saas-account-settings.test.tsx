@@ -57,6 +57,7 @@ it('shows the signed-in account and enterprise departments in settings', async (
     </SaaSAccountStartup>
   )
   const startup = await screen.findByRole('button', { name: '在浏览器中登录' })
+  expect(screen.getAllByRole('button')).toEqual([startup])
   native.session.mockResolvedValue({ account, needsAuthorization: false, workspace: 'ready' })
   fireEvent.click(startup)
   expect(await screen.findByText(account.email)).toBeTruthy()
@@ -77,6 +78,24 @@ it('shows the signed-in account and enterprise departments in settings', async (
   expect(await screen.findByRole('button', { name: '在浏览器中登录' })).toBeTruthy()
   expect(screen.queryByText('甲企业 · 企业管理员')).toBeNull()
   expect(native.signOut).toHaveBeenCalledTimes(1)
+})
+
+it('queues the workspace launch when authorization publishes before it releases the account operation', async () => {
+  const native = bridge()
+  const controller = createSaaSAccountStore(native)
+  native.session.mockResolvedValue({ account, needsAuthorization: false, workspace: 'restart-required' })
+  let opened: Promise<void> | undefined
+  const unsubscribe = controller.state.listen(state => {
+    if (state.phase === 'signed-in') {
+      opened = controller.openWorkspace()
+    }
+  })
+
+  await controller.signIn()
+  await opened
+  unsubscribe()
+  expect(native.openWorkspace).toHaveBeenCalledTimes(1)
+  expect(native.openWorkspace).toHaveBeenCalledWith(undefined)
 })
 
 it('restores a session, distinguishes expiry from offline, and single-flights reauthorization', async () => {

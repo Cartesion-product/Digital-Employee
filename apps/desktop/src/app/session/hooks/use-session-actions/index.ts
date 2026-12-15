@@ -61,6 +61,7 @@ import {
 import { projectProfile, resolveNewSessionCwd } from '@/store/projects'
 import { clearAllPrompts } from '@/store/prompts'
 import { clearStoredTranscriptReadOnly, markStoredTranscriptReadOnly } from '@/store/read-only-transcript'
+import { prepareSaaSChat } from '@/store/saas-chat'
 import {
   $activeSessionStoredIdRotation,
   $connection,
@@ -566,14 +567,17 @@ export function useSessionActions({
         // profile-rail path (selectProfile clears $newChatRoute) can no longer
         // reduce the owner to a bare profile name that later RPCs dial on a
         // different socket than the one that minted the runtime.
-        const capturedRoute = resolveNewChatOwnerRoute()
+        const initialRoute = resolveNewChatOwnerRoute()
         const capturedProfile = $newChatProfile.get() || normalizeProfileKey($activeGatewayProfile.get())
+        const saas = await prepareSaaSChat(createIntent, initialRoute, capturedProfile)
+        const capturedRoute = saas ? saas.route : initialRoute
         const { params, pendingProject } = await buildSendSessionCreate(
-          cwd,
+          saas?.enterprise ? '' : cwd,
           capturedRoute,
           capturedProfile,
           isLegacyNewChatProfile(capturedProfile),
-          createIntent
+          createIntent,
+          !saas?.enterprise
         )
         const releaseCreateLease = capturedRoute
           ? await retainGatewayForAgent(capturedRoute.connectionId, capturedRoute.profile, {
@@ -588,6 +592,9 @@ export function useSessionActions({
           created = await createGatewaySessionForSend(capturedRoute, params, requestGateway, pendingProject)
 
           stored = created.stored_session_id ?? null
+          if (stored) {
+            await saas?.bind?.(stored)
+          }
 
           // Record the EXACT owner the moment a routed create returns a stored
           // id — before the drift check, the optimistic row, navigation, or any
@@ -910,7 +917,7 @@ export function useSessionActions({
         // The project tree is rendered by the ACTIVE source: its profile pairs
         // with that source, never with the source a stale new-chat pin captured
         // on another connection (right profile, wrong host).
-        const capturedRoute =
+        const initialRoute =
           options?.route !== undefined
             ? options.route
             : (options?.workspaceScope?.ownerRoute ??
@@ -928,6 +935,10 @@ export function useSessionActions({
           optionProfile || defaultTarget?.profile || $newChatProfile.get() || $activeGatewayProfile.get()
         )
 
+        const requestId = randomUuid()
+        const saas = await prepareSaaSChat(requestId, initialRoute, requestedProfile)
+        const capturedRoute = saas ? saas.route : initialRoute
+
         const legacyOwnerProfile =
           options?.route == null &&
           !capturedRoute &&
@@ -938,13 +949,15 @@ export function useSessionActions({
             ? requestedProfile
             : undefined
 
-        const workspaceScope = tileWorkspaceScope(options?.workspaceScope, capturedRoute, legacyOwnerProfile)
+        const workspaceScope = tileWorkspaceScope(
+          saas?.enterprise ? undefined : options?.workspaceScope, capturedRoute, legacyOwnerProfile
+        )
 
         // The default folder belongs to the profile the session is created in.
         // A dialled route names it: the Bot Mode "+" aims at the bot's profile
         // while requestedProfile still holds the window's.
         const cwd =
-          options?.cwd === null
+          saas?.enterprise || options?.cwd === null
             ? ''
             : typeof options?.cwd === 'string'
               ? options.cwd.trim()
@@ -952,7 +965,7 @@ export function useSessionActions({
 
         // #52589 provenance for the tile path: an explicitly-passed cwd is a
         // deliberate workspace pick; a resolved default is inherited.
-        setCurrentCwdExplicit(typeof options?.cwd === 'string')
+        setCurrentCwdExplicit(!saas?.enterprise && typeof options?.cwd === 'string')
 
         // Bot-workspace tabs target an agent profile without switching the
         // window's ambient composer. Do not leak that unrelated session's
@@ -976,7 +989,8 @@ export function useSessionActions({
         // `last_session`, which never reports a hidden row.
         // A project's New chat still lands in that project when it opens as its own tab.
         const { params, pendingProject } = await buildNewSessionTileCreate(
-          cwd, capturedRoute, requestedProfile, options, defaultTarget, workspaceScope.workspaceMode
+          cwd, capturedRoute, requestedProfile, options, defaultTarget, workspaceScope.workspaceMode,
+          requestId, !saas?.enterprise
         )
 
         // Same lease chain as createBackendSessionForSend: owner socket held
@@ -997,6 +1011,9 @@ export function useSessionActions({
           created = await createNewSessionTile(capturedRoute, params, requestGateway, pendingProject)
 
           stored = created.stored_session_id
+          if (stored) {
+            await saas?.bind?.(stored)
+          }
 
           if (stored && capturedRoute) {
             // Same ownership transition as createBackendSessionForSend: the

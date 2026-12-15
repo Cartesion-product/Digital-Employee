@@ -1,3 +1,4 @@
+import { saasProfileVisible } from '@/store/saas-profile-scope'
 import { forgetUserDeviceAgent } from '@/store/user-device'
 import type {
   ProfileCreatePayload,
@@ -9,12 +10,13 @@ import type {
 
 import { $apiRequestScope, capabilityScoped, hermesApi, type ProfileScope, STARTUP_REQUEST_TIMEOUT_MS } from './client'
 
-export function getProfiles(scope?: ProfileScope): Promise<ProfilesResponse> {
-  return hermesApi<ProfilesResponse>({
+export async function getProfiles(scope?: ProfileScope): Promise<ProfilesResponse> {
+  const response = await hermesApi<ProfilesResponse>({
     ...(scope === undefined ? {} : capabilityScoped(scope)),
     path: '/api/profiles',
     timeoutMs: STARTUP_REQUEST_TIMEOUT_MS
   })
+  return { ...response, profiles: response.profiles.filter(item => saasProfileVisible(item.name)) }
 }
 
 /**

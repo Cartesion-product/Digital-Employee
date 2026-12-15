@@ -1185,6 +1185,8 @@ export interface ProfileCreatePayload {
   clone_all?: boolean
   clone_from?: null | string
   clone_from_default?: boolean
+  mirror_credentials?: boolean
+  share_auth?: boolean
   name: string
   no_skills?: boolean
 }

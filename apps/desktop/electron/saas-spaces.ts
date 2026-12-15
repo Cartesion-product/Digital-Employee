@@ -6,7 +6,7 @@ import type { SaaSAccountContext, SaaSSpaceIssue, SaaSSpaceSelection, SaaSSpaceS
 
 const PERSONAL: SaaSSpaceSelection = { kind: 'personal' }
 
-function selectionFrom(value: unknown): SaaSSpaceSelection {
+export function selectionFrom(value: unknown): SaaSSpaceSelection {
   if (value && typeof value === 'object' && 'kind' in value) {
     if (value.kind === 'personal') {
       return PERSONAL

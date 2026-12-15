@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { saasAccountController } from '@/store/saas-account'
@@ -92,8 +92,7 @@ export function SaaSAccountStartup({ children }: { children: ReactNode }) {
 }
 
 function Startup({ controller, children }: { controller: Controller; children: ReactNode }) {
-  const { phase, account, workspace } = useStore(controller.state)
-  const [continueLocal, setContinueLocal] = useState(false)
+  const { phase, account, notice, workspace } = useStore(controller.state)
   useEffect(() => {
     const refresh = () => {
       void controller.read().then(() => controller.readSpace())
@@ -107,7 +106,13 @@ function Startup({ controller, children }: { controller: Controller; children: R
     }
   }, [controller])
 
-  if ((account && (!workspace || workspace === 'ready')) || (!account && continueLocal && phase === 'signed-out')) {
+  useEffect(() => {
+    if (phase === 'signed-in' && workspace === 'restart-required' && notice !== 'workspace-failed') {
+      void controller.openWorkspace()
+    }
+  }, [controller, notice, phase, workspace])
+
+  if (account && (!workspace || workspace === 'ready')) {
     return children
   }
 
@@ -116,7 +121,9 @@ function Startup({ controller, children }: { controller: Controller; children: R
       <div className="w-full max-w-sm space-y-6">
         <AccountControls controller={controller} />
         {account && workspace === 'restart-required' && (
-          <Button onClick={() => void controller.openWorkspace()}>打开个人工作区</Button>
+          notice === 'workspace-failed'
+            ? <Button onClick={() => void controller.openWorkspace()}>重试打开工作区</Button>
+            : <p className="text-sm text-muted-foreground" role="status">正在打开工作区…</p>
         )}
         {account && workspace === 'legacy-available' && (
           <section className="space-y-3">
@@ -131,20 +138,6 @@ function Startup({ controller, children }: { controller: Controller; children: R
               </Button>
             </div>
           </section>
-        )}
-        {phase === 'signed-out' && (
-          <Button
-            onClick={() =>
-              void controller.openWorkspace('guest').then(() => {
-                if (controller.state.get().notice !== 'workspace-failed') {
-                  setContinueLocal(true)
-                }
-              })
-            }
-            variant="outline"
-          >
-            继续使用本机功能
-          </Button>
         )}
       </div>
     </main>

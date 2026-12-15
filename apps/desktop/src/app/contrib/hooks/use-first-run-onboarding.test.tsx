@@ -215,6 +215,18 @@ afterEach(() => {
 })
 
 describe('useFirstRunOnboarding', () => {
+  it('lets the SaaS account gate own startup without opening provider setup', async () => {
+    const { hook, presence, run } = await loadFresh()
+    setDesktopBridge({ saasAccount: { enabled: true } as NonNullable<Window['hermesDesktop']>['saasAccount'] })
+    const backend = makeBackend({ eligible: true, run: false })
+
+    renderHook(() => hook.useFirstRunOnboarding(backend.request, openChat, true))
+
+    expect(presence.$onboardingDecided.get()).toBe(true)
+    expect(backend.calls).toEqual([])
+    expect(run.$onboardingChatOpener.get()).toBeNull()
+  })
+
   it('marks non-main windows decided immediately without calling onboarding.state', async () => {
     window.history.replaceState({}, '', '/?peer=1')
     const { hook, presence, run } = await loadFresh()

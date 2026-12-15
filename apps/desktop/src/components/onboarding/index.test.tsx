@@ -9,7 +9,7 @@ import { $connection } from '@/store/session'
 import { makeOAuthProvider } from '@/test/oauth-provider'
 import type { OAuthProvider } from '@/types/hermes'
 
-import { ApiKeyForm, FreeTierReadyPanel, Picker } from '.'
+import { ApiKeyForm, DesktopOnboardingOverlay, FreeTierReadyPanel, Picker } from '.'
 
 function setProviders(providers: OAuthProvider[]) {
   $desktopOnboarding.set({
@@ -49,6 +49,19 @@ afterEach(() => {
     localEndpoint: false,
     freeTierReady: false
   })
+})
+
+it('does not mount automatic provider setup in SaaS account mode', () => {
+  setProviders([makeOAuthProvider('nous', 'Nous Portal')])
+  vi.stubGlobal('hermesDesktop', { saasAccount: { enabled: true } })
+  const requestGateway = vi.fn()
+  try {
+    const screen = render(<DesktopOnboardingOverlay enabled requestGateway={requestGateway} />)
+    expect(screen.container.childElementCount).toBe(0)
+    expect(requestGateway).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('onboarding Picker', () => {

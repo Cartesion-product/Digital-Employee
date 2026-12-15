@@ -1,6 +1,7 @@
 import { isMissingRestEndpoint, isUnroutedRestPath } from '@/lib/gateway-rpc'
 import { maybeBackfillLegacySessionOwners } from '@/lib/legacy-session-owner-backfill'
 import { stampRowsWithOwningConnection } from '@/lib/session-owner-stamp'
+import { saasProfileVisible } from '@/store/saas-profile-scope'
 import {
   pageHonorsLatestOrder,
   recordTranscriptTail,
@@ -159,7 +160,7 @@ export async function listSessions(
 
   return {
     ...result,
-    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions, owner, true), limit),
+    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions.filter(item => saasProfileVisible(item.profile)), owner, true), limit),
     offset: 0
   }
 }
@@ -203,7 +204,7 @@ export async function listAllProfileSessions(
 
   return {
     ...result,
-    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions, owner, true), limit),
+    sessions: pageWindow(stampRowsWithOwningConnection(result.sessions.filter(item => saasProfileVisible(item.profile)), owner, true), limit),
     offset: Math.max(0, offset)
   }
 }
@@ -358,6 +359,10 @@ export function scanSessionPullRequests(
   })
 }
 
+function visibleSessionRows(rows: SessionInfo[] | undefined): SessionInfo[] {
+  return (rows ?? []).filter(item => saasProfileVisible(item.profile))
+}
+
 export async function listSidebarSessions(req: SidebarSessionsRequest): Promise<SidebarSessionsResponse> {
   const capabilityKey = getApiRequestConnection() ?? ''
 
@@ -412,17 +417,17 @@ export async function listSidebarSessions(req: SidebarSessionsRequest): Promise<
   return {
     recents: {
       ...result.recents,
-      sessions: stampRowsWithOwningConnection(result.recents?.sessions ?? [], owner, true),
+      sessions: stampRowsWithOwningConnection(visibleSessionRows(result.recents?.sessions), owner, true),
       ...(recentsErrors ? { errors: recentsErrors } : {})
     },
     cron: {
       ...result.cron,
-      sessions: stampRowsWithOwningConnection(result.cron?.sessions ?? [], owner, true),
+      sessions: stampRowsWithOwningConnection(visibleSessionRows(result.cron?.sessions), owner, true),
       ...(cronErrors ? { errors: cronErrors } : {})
     },
     messaging: {
       ...result.messaging,
-      sessions: stampRowsWithOwningConnection(result.messaging?.sessions ?? [], owner, true),
+      sessions: stampRowsWithOwningConnection(visibleSessionRows(result.messaging?.sessions), owner, true),
       ...(messagingErrors ? { errors: messagingErrors } : {})
     },
     errors: result.errors,

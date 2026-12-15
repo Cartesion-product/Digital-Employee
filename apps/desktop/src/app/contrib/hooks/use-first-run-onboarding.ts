@@ -17,6 +17,7 @@ import {
   type OnboardingRequest,
   type OnboardingResume
 } from '@/store/onboarding-run'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { $connection } from '@/store/session'
 import { $focusedStoredSessionId } from '@/store/session-focus'
 import { isSessionOwnerRoute, type SessionOwnerRoute } from '@/store/session-request-router'
@@ -114,7 +115,8 @@ export function useFirstRunOnboarding(request: OnboardingRequest, open: Onboardi
   const activationEpoch = useGatewayActivationEpoch()
   const setupGuide = useStore($setupGuideOnboarding)
   const lastMode = useRef<boolean | null>(null)
-  const skipByHost = !isMainWindow() || hasBrowserHostBootstrap() || isBrowserHostedDesktop()
+  const productAccount = productSaaSAccountEnabled()
+  const skipByHost = productAccount || !isMainWindow() || hasBrowserHostBootstrap() || isBrowserHostedDesktop()
 
   const targetMode =
     skipByHost || gatewaySwitching
@@ -156,12 +158,12 @@ export function useFirstRunOnboarding(request: OnboardingRequest, open: Onboardi
   }, [gatewayOpen, gatewaySwitching, open, request, setupGuide, skipByHost, targetMode])
 
   useEffect(() => {
-    if (!isMainWindow()) {
+    if (!isMainWindow() || productAccount) {
       return
     }
 
     $onboardingChatOpener.set(open)
 
     return () => $onboardingChatOpener.set(null)
-  }, [open])
+  }, [open, productAccount])
 }

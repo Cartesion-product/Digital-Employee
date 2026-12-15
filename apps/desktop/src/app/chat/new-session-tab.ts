@@ -3,6 +3,7 @@ import { atom } from 'nanostores'
 import type { useSessionActions } from '@/app/session/hooks/use-session-actions'
 import { $workspaceMode, $workspaceNewSessionTarget, $workspaceOwnerKey } from '@/components/pane-shell/workspace-scope'
 import { type AgentProfileRoute, normalizeProfileKey } from '@/store/profile'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 
 import type { NewSessionSplitHandler } from './new-session-drag'
 import { frontUntouchedDraftTab } from './reuse-draft-tab'
@@ -21,7 +22,8 @@ export const $pendingNewSessionTabs = atom<ReadonlySet<string>>(new Set())
 /** The identity of a new-tab request: same owner, same folder, same drop slot = same tab. */
 export function newSessionTabKey(target?: TabTarget): string {
   if (!target) {
-    return DEFAULT_TAB_KEY
+    const scope = $saasProfileScope.get()
+    return scope ? DEFAULT_TAB_KEY + ':' + scope : DEFAULT_TAB_KEY
   }
 
   const route: AgentProfileRoute | null | undefined = target.route
@@ -91,11 +93,13 @@ export function openNewSessionTab(openNewSessionTile: OpenNewSessionTile): void 
     return
   }
 
-  if (pendingCreates.has(DEFAULT_TAB_KEY) || frontUntouchedDraftTab()) {
+  const saasScope = $saasProfileScope.get()
+  const createKey = newSessionTabKey()
+  if (pendingCreates.has(createKey) || (saasScope === undefined && frontUntouchedDraftTab())) {
     return
   }
 
-  singleFlight(DEFAULT_TAB_KEY, () => openNewSessionTile('center', { listed: false }))
+  singleFlight(createKey, () => openNewSessionTile('center', { listed: false }))
 }
 
 /**

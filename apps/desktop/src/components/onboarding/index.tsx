@@ -205,7 +205,16 @@ function useApiKeyCatalog(scope: OnboardingContext['scope']): ApiKeyOption[] {
 // → surface-out (520ms, held back by [transition-delay:660ms]). Finalize after.
 const ONBOARDING_EXIT_MS = 1180
 
-export function DesktopOnboardingOverlay({
+export function DesktopOnboardingOverlay(props: DesktopOnboardingOverlayProps) {
+  const { manual } = useStore($desktopOnboarding)
+  if (productSaaSAccountEnabled() && !manual) {
+    return null
+  }
+
+  return <ProviderSetupOverlay {...props} />
+}
+
+function ProviderSetupOverlay({
   enabled,
   onCompleted,
   profile,

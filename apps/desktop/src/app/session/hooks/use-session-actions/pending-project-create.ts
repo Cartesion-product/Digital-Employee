@@ -67,9 +67,11 @@ export async function buildNewSessionTileCreate(
   capturedProfile: string | undefined,
   options: { claimPendingProject?: boolean; route?: AgentProfileRoute | null } | undefined,
   defaultTarget: { route: AgentProfileRoute | null } | null,
-  workspaceMode: WorkspaceMode
+  workspaceMode: WorkspaceMode,
+  requestId = randomUuid(),
+  useProjectContext = true
 ): Promise<{ params: Record<string, unknown>; pendingProject: PreparedPendingProjectCreate | null }> {
-  const pendingProject = options?.claimPendingProject
+  const pendingProject = useProjectContext && options?.claimPendingProject
     ? preparePendingProjectForCreate(capturedRoute, capturedProfile)
     : null
 
@@ -81,10 +83,10 @@ export async function buildNewSessionTileCreate(
           capturedRoute,
           capturedProfile,
           options?.route === null || defaultTarget?.route === null,
-          workspaceMode !== 'bots'
+          useProjectContext && workspaceMode !== 'bots'
         )),
         ...(pendingProject?.requestedProjectId ? { project_id: pendingProject.requestedProjectId } : {}),
-        request_id: randomUuid()
+        request_id: requestId
       },
       pendingProject
     }
@@ -132,10 +134,13 @@ export async function buildSendSessionCreate(
   capturedRoute: AgentProfileRoute | null,
   capturedProfile: string | undefined,
   legacyProfileIntent: boolean,
-  requestId: string
+  requestId: string,
+  useProjectContext = true
 ): Promise<{ params: Record<string, unknown>; pendingProject: PreparedPendingProjectCreate }> {
   const pendingProject = preparePendingProjectForCreate(capturedRoute, capturedProfile)
-  const base = await desktopSessionCreateParams(cwd, capturedRoute, capturedProfile, legacyProfileIntent)
+  const base = await desktopSessionCreateParams(
+    cwd, capturedRoute, capturedProfile, legacyProfileIntent, useProjectContext
+  )
 
   const params: Record<string, unknown> = {
     ...base,

@@ -4,6 +4,8 @@ import type {
   SaaSAccount, SaaSAccountBridge, SaaSSpaceSelection, SaaSSpaceSnapshot, SaaSWorkspace
 } from '../../electron/saas-account-types'
 
+import { $saasProfileScope } from './saas-profile-scope'
+
 type AccountPhase = 'reading' | 'signed-out' | 'waiting' | 'signed-in' | 'reauthorize' | 'unavailable' | 'signing-out'
 type AccountNotice = 'cancelled' | 'failed' | 'offline' | 'local-only' | 'workspace-failed' | null
 
@@ -24,6 +26,7 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   const state = atom<AccountState>({ phase: 'reading', account: null, notice: null })
   const spaceState = atom<SpaceState>({ snapshot: null, busy: false, error: null })
   let pending: Promise<void> | undefined
+  let opening: Promise<void> | undefined
   let spaceRevision = 0
   let loadSpace: Promise<void> | undefined
   let changeSpace: Promise<void> | undefined
@@ -200,7 +203,7 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   }
 
   function openWorkspace(decision?: 'adopt' | 'separate' | 'guest') {
-    return run(async () => {
+    opening ??= (pending ?? Promise.resolve()).then(() => run(async () => {
       try {
         await bridge.openWorkspace(decision)
         if (decision === 'separate') {
@@ -209,7 +212,10 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
       } catch {
         state.set({ ...state.get(), notice: 'workspace-failed' })
       }
+    })).finally(() => {
+      opening = undefined
     })
+    return opening
   }
 
   return {
@@ -227,12 +233,16 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
 let controller: ReturnType<typeof createSaaSAccountStore> | undefined
 
 export function saasAccountController() {
-  const bridge = window.hermesDesktop?.saasAccount
+  const bridge = typeof window === 'undefined' ? undefined : window.hermesDesktop?.saasAccount
   if (!bridge || bridge.enabled !== true) {
     return
   }
 
-  return (controller ??= createSaaSAccountStore(bridge))
+  if (!controller) {
+    controller = createSaaSAccountStore(bridge)
+    controller.spaceState.subscribe(({ snapshot }) => $saasProfileScope.set(snapshot?.profile_prefix ?? null))
+  }
+  return controller
 }
 
 export function productSaaSAccountEnabled(): boolean {

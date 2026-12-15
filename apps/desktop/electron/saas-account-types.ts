@@ -34,6 +34,7 @@ export interface SaaSSpaceSnapshot {
   context: SaaSAccountContext
   selection: SaaSSpaceSelection
   issue: SaaSSpaceIssue | null
+  profile_prefix?: string
 }
 
 export interface SaaSSession {
@@ -41,6 +42,32 @@ export interface SaaSSession {
   needsAuthorization: boolean
   workspace?: SaaSWorkspace
   offline?: boolean
+}
+
+export interface SaaSTaskOwner {
+  task_id: string
+  user_id: string
+  space: SaaSSpaceSelection
+  payer_id: string
+}
+
+export interface SaaSTaskStart {
+  request_id: string
+  user_id: string
+  space: SaaSSpaceSelection
+  profile: string
+}
+
+export interface SaaSStartedTask {
+  owner: SaaSTaskOwner
+  profile: string
+}
+
+export interface SaaSSessionTask {
+  connectionId: string | null
+  profile: string
+  sessionId: string
+  taskId: string
 }
 
 export interface SaaSAccountBridge {
@@ -51,6 +78,8 @@ export interface SaaSAccountBridge {
   space: () => Promise<SaaSSpaceSnapshot>
   selectSpace: (selection: SaaSSpaceSelection) => Promise<SaaSSpaceSnapshot>
   leaveEnterprise: () => Promise<SaaSSpaceSnapshot>
+  startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
+  bindTask?: (input: SaaSSessionTask) => Promise<void>
   openJoin: () => Promise<void>
   openEnterprise: () => Promise<void>
   signIn: () => Promise<SaaSAccount>
