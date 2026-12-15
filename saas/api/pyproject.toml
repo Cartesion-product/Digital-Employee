@@ -1,0 +1,23 @@
+[project]
+name = "hermes-saas-api"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic>=1.18,<2",
+    "argon2-cffi>=25,<26",
+    "email-validator>=2.3,<3",
+    "fastapi>=0.133,<1",
+    "psycopg[binary]>=3.3,<4",
+    "sqlalchemy>=2.0,<2.1",
+    "uvicorn>=0.41,<1",
+]
+
+[dependency-groups]
+dev = ["httpx2>=2,<3", "pytest>=9,<10"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

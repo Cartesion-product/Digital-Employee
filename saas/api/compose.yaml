@@ -1,0 +1,37 @@
+name: hermes-saas-local
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hermes_saas
+      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_DB: hermes_saas
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - dev-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hermes_saas -d hermes_saas"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  postgres-test:
+    image: postgres:17-alpine
+    profiles: ["test"]
+    environment:
+      POSTGRES_USER: hermes_saas_test
+      POSTGRES_PASSWORD: local-test-only
+      POSTGRES_DB: hermes_saas_test
+    ports:
+      - "127.0.0.1:55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hermes_saas_test -d hermes_saas_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  dev-db:

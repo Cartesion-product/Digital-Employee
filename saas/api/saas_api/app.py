@@ -1,0 +1,43 @@
+"""Application factory and health endpoints."""
+
+from pathlib import Path
+
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from .auth.routes import auth_routes
+from .database import database_engine, database_url
+from .errors import error_response, register_request_handling
+
+
+def create_app() -> FastAPI:
+    url = database_url()
+    engine = database_engine(url, readiness=True)
+    migrations = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+    required_heads = frozenset(migrations.get_heads())
+    app = FastAPI(title="Hermes SaaS API")
+    register_request_handling(app)
+    app.include_router(auth_routes(database_engine(url)))
+
+    @app.get("/health/live")
+    def live() -> dict[str, str]:
+        return {"status": "live"}
+
+    @app.get("/health/ready", response_model=dict[str, str])
+    def ready(request: Request) -> dict[str, str] | JSONResponse:
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SET LOCAL statement_timeout = '2s'"))
+                connection.execute(text("SELECT 1"))
+                current_heads = frozenset(MigrationContext.configure(connection).get_current_heads())
+        except SQLAlchemyError:
+            return error_response(request, 503, "not_ready", "Service is not ready")
+        if current_heads != required_heads:
+            return error_response(request, 503, "not_ready", "Service is not ready")
+        return {"status": "ready"}
+
+    return app
