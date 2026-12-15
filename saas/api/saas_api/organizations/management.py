@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -36,20 +36,31 @@ class MemberView(BaseModel):
 
 class TenantStatus(BaseModel):
     status: Literal["active", "suspended"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)] | None = None
 
 
 class AuditView(BaseModel):
     id: UUID
+    tenant_id: UUID | None
     actor_id: UUID
     actor_role: str
     action: str
     object_id: UUID
     request_id: str
+    reason: str | None
     occurred_at: datetime
 
 
 def audit(
-    db: Session, tenant_id: UUID | None, actor_id: UUID, role: str, action: str, target_id: UUID, request_id: str
+    db: Session,
+    tenant_id: UUID | None,
+    actor_id: UUID,
+    role: str,
+    action: str,
+    target_id: UUID,
+    request_id: str,
+    *,
+    reason: str | None = None,
 ):
     db.add(
         AuditEvent(
@@ -60,6 +71,7 @@ def audit(
             action=action,
             object_id=target_id,
             request_id=request_id,
+            reason=reason,
         )
     )
 
@@ -200,9 +212,10 @@ def change_tenant_status(
     tenant = get_tenant(db, tenant_id, lock=True)
     if tenant.status != change.status:
         tenant.status = change.status
+        tenant.suspension_reason = change.reason if change.status == "suspended" else None
         action = "tenant.suspended" if change.status == "suspended" else "tenant.resumed"
-        audit(db, tenant_id, actor_id, "operator", action, tenant_id, request_id)
-    return change
+        audit(db, tenant_id, actor_id, "operator", action, tenant_id, request_id, reason=tenant.suspension_reason)
+    return TenantStatus(status=tenant.status, reason=tenant.suspension_reason)
 
 
 def require_operator(db: Session, user_id: UUID) -> None:

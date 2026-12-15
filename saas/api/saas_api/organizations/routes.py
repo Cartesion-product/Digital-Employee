@@ -26,6 +26,7 @@ from .management import (
     tenant_audit,
 )
 from .platform import OpenTenant, PlatformTenants, TenantDetail, TenantPage
+from .platform_accounts import AuditPage, UserPage, UserStatus, UserView, change_user_status, list_users, platform_audit
 
 
 def organization_routes(auth: AuthService, invitations: Invitations, tenants: PlatformTenants) -> APIRouter:
@@ -100,7 +101,7 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
         with auth.sessions.begin() as db:
             return leave(db, tenant_id, account.id, request.state.request_id)
 
-    @router.patch("/ops/tenants/{tenant_id}")
+    @router.patch("/ops/tenants/{tenant_id}", response_model_exclude_none=True)
     def update_tenant(tenant_id: UUID, body: TenantStatus, account: Identity, request: Request) -> TenantStatus:
         with auth.sessions.begin() as db:
             return change_tenant_status(db, tenant_id, account.id, body, request.state.request_id)
@@ -126,6 +127,41 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")],
     ) -> TenantDetail:
         return tenants.open(account, body, key, request.state.request_id)
+
+    @router.post("/ops/tenants/{tenant_id}/admin-invitations")
+    def resend_admin(
+        tenant_id: UUID,
+        account: Identity,
+        request: Request,
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")],
+    ) -> InvitationView:
+        return tenants.resend_admin(account, tenant_id, key, request.state.request_id)
+
+    @router.get("/ops/users")
+    def users(
+        account: Identity,
+        q: Annotated[str, Query(max_length=320)] = "",
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> UserPage:
+        with auth.sessions() as db:
+            return list_users(db, account.id, q, cursor, limit)
+
+    @router.patch("/ops/users/{user_id}")
+    def update_user(user_id: UUID, body: UserStatus, account: Identity, request: Request) -> UserView:
+        with auth.sessions.begin() as db:
+            return change_user_status(db, account.id, user_id, body, request.state.request_id)
+
+    @router.get("/ops/audit")
+    def ops_audit(
+        account: Identity,
+        tenant_id: UUID | None = None,
+        object_id: UUID | None = None,
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> AuditPage:
+        with auth.sessions() as db:
+            return platform_audit(db, account.id, tenant_id, object_id, cursor, limit)
 
     @router.get("/tenants/{tenant_id}/audit")
     def list_audit(

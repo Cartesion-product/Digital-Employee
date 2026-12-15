@@ -96,11 +96,15 @@ class AuthService:
             raise ApiError(401, "invalid_credentials", "Invalid email or password") from None
         if identity is None:
             raise ApiError(401, "invalid_credentials", "Invalid email or password")
+        if db.get_one(User, identity.user_id).disabled_at is not None:
+            raise ApiError(403, "account_disabled", "This account is disabled")
         if self.passwords.check_needs_rehash(password_hash):
             identity.password_hash = self.passwords.hash(password)
         return identity
 
     def start_session(self, db: Session, user_id: UUID, client: str) -> SessionTokens:
+        if db.get_one(User, user_id).disabled_at is not None:
+            raise ApiError(403, "account_disabled", "This account is disabled")
         now = datetime.now(UTC)
         ttl = ACCESS_TTL if client == "web" else SESSION_TTL
         session = AuthSession(id=uuid4(), user_id=user_id, client=client, expires_at=now + ttl)
@@ -124,9 +128,7 @@ class AuthService:
     def refresh(self, token: str) -> SessionTokens:
         token_digest = digest(token)
         with self.sessions.begin() as db:
-            session_id = db.scalar(
-                select(RefreshToken.session_id).where(RefreshToken.digest == token_digest)
-            )
+            session_id = db.scalar(select(RefreshToken.session_id).where(RefreshToken.digest == token_digest))
             if session_id is None:
                 raise ApiError(401, "invalid_token", "Invalid session token")
             # Serialize rotation and logout on the same session before reading token state.

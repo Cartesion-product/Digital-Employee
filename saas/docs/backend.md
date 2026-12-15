@@ -73,9 +73,11 @@
 
 **邀请事务**　迁移 `0005_org_invites` 添加邮件验证时间、邀请、邀请部门和审计记录。邀请码只通过配置的 SMTP 发送，服务端保存摘要，有效期 7 天。预览及接受均核对邮箱和邀请码。只有已验证邮箱的账号可直接查询本人待处理邀请。接受时锁定账号、企业及邀请，核对状态后原子写入成员、部门和审计。同一接收人重复确认返回原成员关系。最后一名管理员退出、降级或移除前须先提升接任者。加入、调岗和退出均保留个人空间。
 
-**邮件重试**　创建员工邀请要求 `Idempotency-Key`，相同内容的重试返回原邀请。SMTP 投递在事务提交后进行，`delivery` 区分待发送、已发送和失败。当前可撤销失败邀请并用新业务键创建。运营重发与邮件状态页面在 M06 接续。
+**邮件重试**　创建员工邀请要求 `Idempotency-Key`，相同内容的重试返回原邀请。SMTP 投递在事务提交后进行，`delivery` 区分待发送、已发送和失败。首位管理员可从运营页重发，同一业务键只发送一次。新的重发请求复用邀请记录并更新有效期，旧邀请码失效。已接受的邀请禁止重发。员工邀请的重发页面见 M07。
 
 **运营开通**　迁移 `0006_tenant_provision` 保存运营人员与业务键对应的开通结果。创建租户、首位管理员邀请和审计在同一事务提交。相同业务键与相同表单重试返回原租户，变更表单返回 409。创建完成后按原有邮件机制发送邀请。首位运营角色仅由服务器交互命令初始化，需核对现有账号口令并留下审计记录。
+
+**全局账号与平台审计**　迁移 `0007_platform_ops` 增加账号停用状态、企业停用原因和重发记录。全局停用在同一事务撤销 Web 与桌面会话、刷新凭据和未兑换桌面授权码，保留个人空间和成员关系。恢复后重新授权。运营账号禁止从本入口停用。运营审计按时间与标识倒序分页，可按企业或对象筛选。
 
 ### 接口划分
 
@@ -86,7 +88,7 @@
 | M05 | `GET /context`、`GET /invitations`、`POST /invitations/preview`、`POST /invitations/{id}/accept` | 当前用户、可用空间和本人邀请。验证邮箱归属、过期、撤销、重复接受和并发接受 |
 | M05 | `POST T/invitations`、`POST T/invitations/{id}/revoke`、`PATCH T/members/{id}`、`POST T/memberships/me/leave`、`GET T/audit`、`PATCH /ops/tenants/{id}` | 企业管理员管理本企业成员与邀请，员工可退出，运营可停用或恢复企业。写入和审计同事务 |
 | M06a | `GET/POST /ops/tenants`、`GET/PATCH /ops/tenants/{id}` | 搜索、开通及邀请首位管理员、企业详情、停用和恢复。重复提交返回同一租户 |
-| M06b | `POST /ops/tenants/{id}/admin-invitations` | 根据邀请状态重发并处理邮件失败 |
+| M06b | `POST /ops/tenants/{id}/admin-invitations` | 通过幂等键重发首位管理员邀请，区分发送中、已发送和发送失败 |
 | M06 | `GET /ops/users`、`PATCH /ops/users/{id}`、`GET /ops/audit` | 用户状态和运营审计。区分全局账号状态与企业成员状态 |
 | M07 | `GET/POST T/departments`、`PATCH T/departments/{id}`、`GET T/members`、`PATCH T/members/{id}` | 企业管理员维护本企业部门和成员。校验同企业引用、调岗和最后一人交接 |
 | M07、M08 | `GET/POST T/invitations`、`POST T/invitations/{id}/revoke`、`POST T/memberships/me/leave` | 邀请、撤回和主动退出。变更后刷新上下文，下一次企业调用按新权限处理 |

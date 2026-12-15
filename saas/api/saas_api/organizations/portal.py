@@ -15,8 +15,11 @@ from ..auth.service import AuthService
 from ..errors import ApiError
 from .management import TenantStatus, change_tenant_status
 from .platform import OpenTenant, PlatformTenants
+from .platform_accounts import UserStatus, change_user_status, list_users, platform_audit
 
 TENANTS = "/ops/tenants"
+USERS = "/ops/users"
+AUDIT = "/ops/audit"
 LABELS = {"active": "正常", "suspended": "已停用"}
 INVITATION_LABELS = {"pending": "待接受", "accepted": "已接受", "revoked": "已撤销", "expired": "已过期"}
 DELIVERY_LABELS = {"pending": "待发送", "sent": "已发送", "failed": "发送失败"}
@@ -26,6 +29,10 @@ OPERATION_ERRORS = {
     "idempotency_conflict": "此表单已用于其他企业，请打开新表单。",
     "tenant_not_found": "找不到此企业。",
     "invalid_browser_request": "表单已失效，请重新打开页面。",
+    "invitation_cannot_resend": "该邀请已接受、已撤销或企业已停用。",
+    "invitation_sending": "邮件正在发送，请稍后刷新查看结果。",
+    "operator_protected": "运营账号不能在此处停用。",
+    "user_not_found": "找不到此账号。",
 }
 
 
@@ -35,7 +42,8 @@ def shell(title: str, content: str, status: int = 200) -> HTMLResponse:
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<title>{title} · Hermes</title><link rel="stylesheet" href="/ops/style.css">'
         '</head><body><header><a class="brand" href="/ops">Hermes 运营</a>'
-        '<nav aria-label="主导航"><a href="/ops/tenants">企业</a><a href="/account">我的账号</a></nav>'
+        '<nav aria-label="主导航"><a href="/ops/tenants">企业</a><a href="/ops/users">账号</a>'
+        '<a href="/ops/audit">审计</a><a href="/account">我的账号</a></nav>'
         f"</header><main><h1>{title}</h1>{content}</main></body></html>",
         status_code=status,
         headers=HEADERS,
@@ -50,6 +58,14 @@ def problem(exc: ApiError):
     return shell(
         "请求未完成", f'<p role="alert">{message}</p><p><a href="/ops/tenants">返回企业列表</a></p>', exc.status
     )
+
+
+def more(path: str, cursor: UUID | None, **filters) -> str:
+    if cursor is None:
+        return ""
+    values = {name: value for name, value in filters.items() if value}
+    query = escape(urlencode({**values, "cursor": str(cursor)}), quote=True)
+    return f'<a class="next" href="{path}?{query}">下一页</a>'
 
 
 def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
@@ -86,10 +102,7 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             if rows
             else '<p class="quiet">没有符合条件的企业。</p>'
         )
-        pagination = ""
-        if items.next_cursor:
-            query = escape(urlencode({"q": q, "cursor": str(items.next_cursor)}), quote=True)
-            pagination = f'<a class="next" href="{TENANTS}?{query}">下一页</a>'
+        pagination = more(TENANTS, items.next_cursor, q=q)
         search = (
             f'<form class="search" action="{TENANTS}" method="get"><label>搜索企业'
             f'<input name="q" value="{escape(q[:160], quote=True)}" maxlength="160"></label>'
@@ -148,15 +161,21 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             if offer and tenant.first_admin_email
             else '<p class="quiet">暂无管理员邀请记录。</p>'
         )
+        if offer and tenant.status == "active" and offer.status in {"pending", "expired"}:
+            invite += form(f"{TENANTS}/{tenant_id}/resend", csrf, field("key", "", "hidden", str(uuid4())), "重发邀请")
         upcoming = "suspended" if tenant.status == "active" else "active"
         label = "停用企业" if upcoming == "suspended" else "恢复企业"
-        status = form(f"{TENANTS}/{tenant_id}/status", csrf, field("status", "", "hidden", upcoming), label)
+        reason_input = field("reason", "停用原因") if upcoming == "suspended" else ""
+        status = form(
+            f"{TENANTS}/{tenant_id}/status", csrf, field("status", "", "hidden", upcoming) + reason_input, label
+        )
+        reason = f"<p>停用原因：{escape(tenant.suspension_reason)}</p>" if tenant.suspension_reason else ""
         response = shell(
             escape(tenant.name),
-            f'<p><a href="{TENANTS}">返回企业列表</a></p>{info}'
+            f'<p><a href="{TENANTS}">返回企业列表</a> · <a href="{AUDIT}?tenant_id={tenant.id}">查看企业审计</a></p>{info}'
             f'<section class="panel"><h2>首位管理员</h2>{invite}</section>'
             '<section class="panel"><h2>企业状态</h2>'
-            f"<p>停用会暂停本企业的在线权限。成员的个人空间和其他企业可继续使用。</p>{status}</section>",
+            f"<p>停用会暂停本企业的在线权限。成员的个人空间和其他企业可继续使用。</p>{reason}{status}</section>",
         )
         browser_cookie(response, request, csrf)
         return response
@@ -173,5 +192,110 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             return await run_in_threadpool(change_status, request, tenant_id, await posted(request))
         except ApiError as exc:
             return problem(exc)
+
+    def resend_invitation(request: Request, tenant_id: UUID, body: dict[str, str]):
+        try:
+            key = str(UUID(body.get("key", "")))
+        except ValueError:
+            raise ApiError(422, "invalid_request", "Invalid form request") from None
+        tenants.resend_admin(account(request), tenant_id, key, request.state.request_id)
+        return RedirectResponse(f"{TENANTS}/{tenant_id}", status_code=303, headers=HEADERS)
+
+    @router.post("/tenants/{tenant_id}/resend")
+    async def resend(request: Request, tenant_id: UUID):
+        try:
+            return await run_in_threadpool(resend_invitation, request, tenant_id, await posted(request))
+        except ApiError as exc:
+            return problem(exc)
+
+    @router.get("/users")
+    def users(request: Request, q: str = "", cursor: UUID | None = None):
+        try:
+            actor = account(request)
+            with auth.sessions() as db:
+                data = list_users(db, actor.id, q.strip()[:320], cursor, 50)
+        except ApiError as exc:
+            return problem(exc)
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        rows = []
+        for user in data.items:
+            action = "<span>运营账号</span>"
+            if not user.operator:
+                state = "disabled" if user.status == "active" else "active"
+                button = "停用账号" if state == "disabled" else "恢复账号"
+                reason = field("reason", "停用原因") if state == "disabled" else ""
+                action = (
+                    "<details><summary>更改状态</summary>"
+                    + form(
+                        f"{USERS}/{user.id}/status",
+                        csrf,
+                        field("status", "", "hidden", state) + reason,
+                        button,
+                    )
+                    + "</details>"
+                )
+            label = "正常" if user.status == "active" else "已停用"
+            tenant = escape(user.tenant_name) if user.tenant_name else "个人"
+            rows.append(
+                f"<tr><td>{escape(user.email)}<br><code>{user.id}</code></td>"
+                f"<td>{tenant}</td><td>{label}</td><td>{action}</td></tr>"
+            )
+        response = shell(
+            "账号",
+            "<p>停用账号会退出该账号的所有 SaaS 会话，并保留企业成员关系和个人数据。</p>"
+            f'<form class="search" action="{USERS}"><label>搜索邮箱'
+            f'<input name="q" value="{escape(q[:320], quote=True)}" maxlength="320"></label>'
+            '<button type="submit">搜索</button></form>'
+            '<div class="table-wrap"><table><thead><tr><th>账号</th><th>所属企业</th><th>状态</th><th>操作</th></tr>'
+            f"</thead><tbody>{''.join(rows)}</tbody></table></div>{more(USERS, data.next_cursor, q=q)}",
+        )
+        browser_cookie(response, request, csrf)
+        return response
+
+    def update_user(request: Request, user_id: UUID, values: dict[str, str]):
+        actor = account(request)
+        with auth.sessions.begin() as db:
+            change_user_status(db, actor.id, user_id, parsed(UserStatus, values), request.state.request_id)
+        return RedirectResponse(USERS, status_code=303, headers=HEADERS)
+
+    @router.post("/users/{user_id}/status")
+    async def user_status(request: Request, user_id: UUID):
+        try:
+            return await run_in_threadpool(update_user, request, user_id, await posted(request))
+        except ApiError as exc:
+            return problem(exc)
+
+    @router.get("/audit")
+    def audit_log(request: Request, tenant_id: str = "", object_id: str = "", cursor: UUID | None = None):
+        try:
+            actor = account(request)
+            tenant = UUID(tenant_id) if tenant_id else None
+            target = UUID(object_id) if object_id else None
+            with auth.sessions() as db:
+                data = platform_audit(db, actor.id, tenant, target, cursor, 50)
+        except ValueError:
+            return shell(
+                "请求未完成",
+                '<p role="alert">请输入有效的企业编号或对象编号。</p><a href="/ops/audit">返回审计</a>',
+                422,
+            )
+        except ApiError as exc:
+            return problem(exc)
+        filters = (
+            f'<form class="search" action="{AUDIT}"><label>企业编号<input name="tenant_id" value="{tenant or ""}"></label>'
+            f'<label>对象编号<input name="object_id" value="{target or ""}"></label><button type="submit">筛选</button></form>'
+        )
+        rows = "".join(
+            f"<tr><td>{event.occurred_at:%Y-%m-%d %H:%M:%S}</td><td>{event.actor_id}</td>"
+            f"<td>{escape(event.action)}<br>{escape(event.reason or '')}</td><td>{event.tenant_id or '平台'}</td>"
+            f"<td>{event.object_id}</td><td>{event.request_id}</td></tr>"
+            for event in data.items
+        )
+        return shell(
+            "运营审计",
+            filters + '<div class="table-wrap"><table><thead><tr><th>时间（UTC）</th><th>操作人</th>'
+            "<th>操作与原因</th><th>企业</th><th>对象</th><th>请求编号</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></div>{more(AUDIT, data.next_cursor, tenant_id=tenant_id, object_id=object_id)}",
+        )
 
     return router

@@ -22,6 +22,7 @@ from .service import AuthService
 BROWSER_COOKIE = "hermes_browser"
 SESSION_COOKIE = "hermes_web"
 DESKTOP_FORM_ERRORS = {
+    "account_disabled": "此账号已停用，请联系平台运营人员。",
     "invalid_request": "请输入有效的邮箱地址和密码。",
     "invalid_credentials": "邮箱或密码错误，请重试。",
     "rate_limited": "尝试次数过多，请稍后重试。你也可以取消授权。",
