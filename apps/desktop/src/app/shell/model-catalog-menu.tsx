@@ -1412,6 +1412,7 @@ function groupModels(
     // Codex choices the backend omitted. The composer still shows the current model.
     if (
       includeCurrent &&
+      provider.source !== 'saas' &&
       (provider.slug !== 'openai-codex' || provider.is_user_defined) &&
       catalogProviderMatches(provider, current.provider) &&
       current.model &&
@@ -1426,7 +1427,7 @@ function groupModels(
 
     const matches = (family: ModelFamily) =>
       foldIncludes(
-        `${familyModelIds(family).join(' ')} ${provider.name} ${provider.slug} ${displayModelName(family.id)}`,
+        `${familyModelIds(family).join(' ')} ${provider.name} ${provider.slug} ${managedModelLabel(provider, family.id) ?? displayModelName(family.id)}`,
         q
       )
 
@@ -1435,6 +1436,8 @@ function groupModels(
     if (q) {
       // Search spans every family, regardless of visibility.
       shown = new Set(allFamilies.filter(matches).map(family => family.id))
+    } else if (provider.source === 'saas') {
+      shown = new Set(allFamilies.map(family => family.id))
     } else if (visible) {
       // User has customized which models show — honor their selection exactly.
       shown = new Set(

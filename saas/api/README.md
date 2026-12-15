@@ -94,3 +94,9 @@ docker compose --profile test stop postgres-test
 ```
 
 按 Ctrl+C 结束 API，然后可用 `docker compose stop postgres` 停止开发库并保留数据。
+
+## 平台模型与企业资源库
+
+执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0010_resources`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models) 和 [企业账号入口](http://127.0.0.1:8012/account)。运行时从平台数据库读取目录。新增百炼模型先核对供应方是否支持该标识，再上架。费率仅供配置和预览。
+
+连接测试默认关闭。在服务端设置 `SAAS_MCP_TEST_URLS`，按空格分隔批准的完整 HTTPS 地址。隔离开发环境可使用 127.0.0.1 的 HTTP 测试服务。重启后生效。测试发送不含凭据的 HEAD 请求，不跟随跳转。2xx、401、403、405 表示端点有响应，员工授权与工具运行另行验证。

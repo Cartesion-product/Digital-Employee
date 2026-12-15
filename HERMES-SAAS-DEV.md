@@ -39,9 +39,9 @@
 
 ## 2. 进度与交接记录
 
-**下一项 M09 · 企业资源库与模板编辑**
+**下一项 M10 · 部门发布、版本和受控下载**
 
-阶段 B 已完成。平台目录与企业模型权限已提前接入。接下来实现企业技能、连接器和助手草稿与预览，按[企业后台](saas/docs/web-admin.md)和[后端](saas/docs/backend.md)验收跨企业引用、工具授权和资源版本。已完成阿里云临时接入与首发联调，默认模型为 `deepseek-v4.1-flash`。M16 至 M17 的计费验收仍待完成。
+M09 已完成。复用 `saas/api/saas_api/organizations/resources.py` 中的 Library、版本引用和预览校验。下一步按[企业后台](saas/docs/web-admin.md)和[后端](saas/docs/backend.md)实现不可变发布、签名、部门可见范围、下载和撤回。助手默认模型取企业范围，执行时受个人权限约束。平台默认仍为阿里云百炼 `deepseek-v4.1-flash`。当前只预览费率，M16 至 M17 结算未完成。
 
 | 阶段 | 任务顺序 | 阶段验收 |
 | --- | --- | --- |
@@ -80,6 +80,7 @@
 | 2026-12-15 | M08b3 · 阶段 B 验收 | 按当前空间过滤 Agent 名册、搜索、Profile、侧栏快照与统计。自动化覆盖同名助手、跨空间别名、延迟返回和旧链接。真实 Electron 与隔离 PostgreSQL 使用本地流式模型同时执行个人和企业首次消息，两条回复及任务付款方独立。退出企业后原企业任务 403，个人任务 200。 | 无迁移。桌面 306 项、类型检查、Oxlint 错误检查通过。接下来开发 M09。 |
 | 2026-12-15 | M16 前置联调 · 阿里云百炼 | 通过 `start-desktop.cmd` 使用 8012 本地 API。实机 Electron 新账号首发前显示 DeepSeek V4.1 Flash，真实流式回复与日志确认模型 ID，重启后检查菜单。服务端 pytest 36 项、桌面模型与空间 103 项通过。Gateway 24 项通过、2 项 Linux 专用跳过。 | 无迁移。密钥留在本机忽略配置。暂未结算，下一项仍为 M09。 |
 | 2026-12-15 | M16、M17 前置 · 平台模型目录 | 迁移 `0009_model_catalog`。按用户要求由平台运营配置模型和积分规则，企业可限定全员及个人范围。模型、迁移和调用 6 项，桌面 100 项及类型检查通过。 | 仅预览与记录费率，不扣费。M09 以企业目录为助手默认模型来源。 |
+| 2026-12-15 | M09 · 企业资源库与模板编辑 | 迁移 `0010_resources`，`/enterprise/{tenant_id}/skills`、`connectors`、`agents`。Edge 和隔离 PostgreSQL 验收平台上下架与积分预览、员工模型分配、销售部客户跟进助手、技能上传、客户系统可达、授权提示、权限统计、停用后拒绝预览和窄屏深色布局。 | `uv run --locked --env-file .env python -m pytest -q` 41 项、Alembic upgrade head 及 check、桌面 Vitest 101 项、类型检查、Gateway 3 项、Ruff、Oxlint 和 shims 通过。Windows 从 Git Bash 使用 HERMES_PYTHON=D:/Anaconda3/python.exe 运行 scripts/run_tests.sh。平台目录见 6f856207。下一项 M10。 |
 
 **2026-12-15 复核**　独立 PostgreSQL 测试库运行 [SaaS API 测试](saas/api/README.md) 13 项通过。[桌面专项第 6 节](saas/docs/desktop.md)所列四个文件 50 项通过，含一项使用模拟 Bridge 的自有账号组件测试，桌面类型检查通过。用后端浏览器测试夹具复现授权表单返回 422 后丢失原流程入口。本次复核范围为后端与桌面自动化，完整桌面流程仍由 M04 验收。
 

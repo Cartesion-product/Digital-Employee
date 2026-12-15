@@ -13,6 +13,7 @@ from ..auth.routes import access_token, bearer
 from ..auth.schemas import Account
 from ..auth.service import AuthService
 from ..errors import ApiError
+from .resource_routes import resource_routes
 from .context import AccountContext, read_context
 from .departments import (
     DepartmentChange,
@@ -238,4 +239,5 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
         with auth.sessions.begin() as db:
             return change_department(db, tenant_id, account.id, department_id, body, request.state.request_id)
 
+    router.include_router(resource_routes(auth, account_for))
     return router

@@ -39,8 +39,8 @@ import type { ChatBarState } from './types'
 // arbitrary 160px.
 const UNKNOWN_TIER = atom('')
 
-// A blank draft has no session.info yet. Display the server selection without
-// persisting a manual pick or overwriting a live session that arrived meanwhile.
+// Use the authorized display name and selection for this workspace without
+// writing a manual override into the underlying conversation.
 function useManagedDefaultModel(selected: string) {
   const space = useStore($saasProfileScope)
   const gateway = useStore($gateway)
@@ -56,8 +56,9 @@ function useManagedDefaultModel(selected: string) {
       staleTime: 60_000
     }).then(options => {
       if (active && options.providers.some(row => row.source === 'saas')) {
-        const model = options.model ?? ''
-        setCatalog({ space, model, selected, label: managedModelLabel(options.providers.find(row => row.source === 'saas'), selected || model) })
+        const provider = options.providers.find(row => row.source === 'saas')
+        const model = provider?.models?.includes(selected) ? selected : options.model ?? ''
+        setCatalog({ space, model, selected, label: managedModelLabel(provider, model) })
       }
     }).catch(() => undefined)
 
@@ -100,7 +101,7 @@ export function ModelPill({
   const viewProvider = useStore(view.$provider)
   const selected = model.model || viewModel
   const managed = useManagedDefaultModel(selected || '')
-  const currentModel = selected || managed?.model || ''
+  const currentModel = managed?.model ?? selected ?? ''
   const currentProvider = model.provider || viewProvider
   const fastMode = useStore(view.$fast)
   const serviceTier = useStore(view.$serviceTier ?? UNKNOWN_TIER)

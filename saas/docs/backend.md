@@ -118,7 +118,7 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 5. 计费、模型与支付 · M14 至 M21
 
-**2026-12-15 临时开发接入**　`saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。通过认证的 `GET /api/v1/models` 取上游目录和服务端许可清单的交集，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。仅用于本地联调，尚未实现积分预占、限额和结算，勿对公网开放。
+**2026-12-15 临时开发接入**　`saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。最初通过认证的 `GET /api/v1/models` 读取上游目录与服务端许可清单的交集，现已改用平台目录，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。仅用于本地联调，尚未实现积分预占、限额和结算，勿对公网开放。
 
 | 业务 | 数据关系与唯一性 | 建议入口 |
 | --- | --- | --- |
@@ -149,4 +149,15 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 2026-12-15 平台模型目录与企业权限
 
-迁移 `0009_model_catalog` 的 platform_models 以稳定 UUID 和唯一百炼标识关联 model_rates。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。GET /api/v1/models 可按 tenant_id 或已绑定 task_id 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项；空集合禁止推理。推理根据持久化任务归属重新检查。
+迁移 `0009_model_catalog` 的 platform_models 以稳定 UUID 和唯一百炼标识关联 model_rates。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。GET /api/v1/models 可按 tenant_id 或已绑定 task_id 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
+
+## M09 实际契约 · 2026-12-15
+
+迁移 `0010_resources` 将三类资源共用的当前状态放在 `enterprise_resources`，把技能、连接定义和助手草稿逐版追加到 `resource_versions`。租户与资源组合外键、版本唯一约束、同一企业的写锁和事务内审计共同保护历史。M09 的技能为受限文本，小文件与版本一起保存在 PostgreSQL。发布物仍由 M10 单独生成和签名。
+
+- `T = /api/v1/tenants/{tenant_id}`，资源路径为 `T/skills`、`T/connectors`、`T/agents`。所有读取和写入要求有效的 `tenant.resources.manage`。同源 Cookie 写入须带 CSRF，桌面可使用 Bearer。
+- 集合 GET 接受 q、cursor 和 limit。POST 提交定义。详情 GET 支持 version_id。PATCH 发送 `{revision, definition}`，以最新修订为前提追加新版本。创建与编辑须带 Idempotency-Key，作用域是租户、管理员、种类和资源。重复提交相同内容返回原版本，冲突返回 409。
+- 技能定义含 name、description、version、entry、manifest 文件名数组、files 文件名到文本的映射、dependencies 版本 UUID 列表和 changes。助手的 skills 同样引用版本 UUID，必须包含完整依赖。只允许单层 Markdown 和 txt，共 16 个文件、512 KiB。禁止脚本、凭据、越界路径和清单差异。凭据过滤使用常见格式规则，发布前仍需复核。
+- 连接定义含 name、url、authorization（employee 或 proxy）和 tools 名单。助手中 tools 为 `{version_id, tool}` 列表。引用的版本和最新定义均须允许该工具，授权方式与地址变更要求重选版本。连接测试 `POST T/connectors/{id}/test` 只探测白名单 HTTP 可达性，网络等待期间不持有数据库事务。
+- 草稿定义含 name、role、steps、model_preference、skills、tools、departments。可不指定默认模型。指定值必须在企业上架范围。预览 `POST T/agents/{id}/preview` 重新校验并返回文件摘要、允许工具、授权要求和目标成员的模型权限统计。成员跨部门去重。默认模型不能扩大成员权限。测试、预览、停用 `POST T/{kind}/{id}/disable` 均提交 revision。
+- 预览不会生成发布版本。M10 必须在发布时再次校验，保留每个依赖的 version_id，签名清单与实际下载文件一致。

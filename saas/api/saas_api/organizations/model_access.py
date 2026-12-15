@@ -30,9 +30,9 @@ def policy_form(path, scope, options, csrf):
         f'<option value="custom" {"selected" if custom else ""}>仅允许勾选的模型</option></select></label>'
     )
     boxes = "".join(
-        f'<label class="option"><input type="checkbox" name="codes" value="{escape(m.code)}"'
-        f'{" checked" if not custom or m.code in scope.model_codes else ""}>{escape(m.label)}'
-        f'<code>{escape(m.code)}</code></label>' for m in options
+        f'<label class="option model-option"><input type="checkbox" name="codes" value="{escape(m.code)}"'
+        f'{" checked" if not custom or m.code in scope.model_codes else ""}><span>{escape(m.label)}'
+        f'<code>{escape(m.code)}</code></span></label>' for m in options
     )
     return form(path, csrf, fields + f'<fieldset><legend>自定义范围</legend>{boxes or "暂无可分配模型"}</fieldset>',
                 "保存权限")

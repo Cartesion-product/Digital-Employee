@@ -104,3 +104,38 @@ main > .panel form { margin-left: auto; min-width: 160px }
   h1 { font-size: 24px }
   .columns .panel form { grid-template-columns: minmax(0,1fr) }
 }
+aside { overflow-y: auto }
+.compose { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 22px; align-items: start }
+.compose .panel { border-top: 3px solid var(--accent) }
+.compose h2 svg, .review h2 svg { color: var(--accent) }
+.compose h3, .review h3 { font-size: 14px; margin-bottom: 0 }
+.compose code, .review code { font-size: 12px; overflow-wrap: anywhere }
+.compose .option { font-weight: 400; flex-wrap: wrap }
+.compose .option input { flex: none }
+.compose .option code { margin-left: auto }
+.editor textarea, pre {
+  font: inherit; font-size: 14px; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--ink); background: var(--canvas); padding: 12px; border-radius: 8px;
+}
+.editor textarea { resize: vertical; border: 1px solid var(--line); width: 100%; background: var(--paper) }
+.editor button { width: 100% }
+.editor input[type=file] { padding: 16px; border: 1px dashed var(--accent); background: var(--tint) }
+.version-list { display: grid; gap: 8px; max-height: 250px; overflow: auto }
+@media (max-width: 1000px) { .compose { grid-template-columns: minmax(0,1fr) } }
+@media (max-width: 850px) {
+  nav { flex-wrap: wrap; max-width: 100%; min-width: 0 }
+  nav a { min-height: 34px }
+  .row .search { width: 100% }
+  aside { grid-template-columns: minmax(0,1fr) auto }
+}
+.row > .search { flex-wrap: nowrap; min-width: 0 }
+.row > .search input { flex: 1; min-width: 0 }
+.row > .search button { flex: none }
+.compose fieldset { margin-top: 16px; padding: 10px 14px }
+.compose legend { padding: 0 5px }
+.access-count { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; border-block: 1px solid var(--line); padding-block: 14px; color: var(--sub) }
+.access-count strong { font-size: 18px; font-variant-numeric: tabular-nums }
+.access-count a { margin-left: auto }
+.model-option { display: grid; grid-template-columns: 16px minmax(0,1fr); padding: 5px 0 }
+.model-option code { display: block; font-size: 11px }
+@media (max-width: 480px) { .access-count a { margin-left: 0 } }
