@@ -314,6 +314,7 @@ import {
   resolveRequestedPathForIpc,
   resolveTimeoutMs,
   SAFE_STORAGE_ENCODING,
+  setSensitiveHermesHome,
   TEXT_PREVIEW_SOURCE_MAX_BYTES,
   tightenSecretFileMode,
   writeSecretFileAtomic
@@ -576,7 +577,8 @@ import { loadRendererLoadErrorPage } from './renderer-load-error-page'
 import { attachRendererConsoleCapture, formatRendererBoundaryReport } from './renderer-log'
 import { fetchRosterSourceData } from './roster-source-fetch'
 import { rosterSourceStatus } from './roster-source-status'
-import { registerSaaSAccount } from './saas-account'
+import { assertSaaSWorkspaceAccess, registerSaaSAccount, saasAccountEnabled } from './saas-account'
+import { createSaaSWorkspaceStorage } from './saas-workspace'
 import { registerSaveDialogIpc } from './save-text-file'
 import {
   classifyStoredSecret,
@@ -769,6 +771,16 @@ const { isPrimaryInstance, secondaryBundleHandoff } = acquirePrimaryOrSecondaryL
   installStamp: INSTALL_STAMP
 })
 const relauncher = createAppRelauncher(app)
+const saasRoot = app.getPath('userData')
+const legacyHermesHome = resolveMainHermesHome(app.getPath('home'))
+const saasWorkspace = saasAccountEnabled() ? createSaaSWorkspaceStorage(saasRoot, legacyHermesHome) : null
+
+const desktopUserData = saasWorkspace ? path.join(saasWorkspace.scope, 'desktop') : saasRoot
+if (saasWorkspace) {
+  // Keep Electron safeStorage's installation-wide key in userData.
+  fs.mkdirSync(desktopUserData, { recursive: true })
+  app.setPath('sessionData', saasRoot)
+}
 
 // `hermes desktop` shortens TMPDIR only so the lock above can bind its socket (#124688). The
 // backend and every other child get the real one (the profile scratch dir) back.
@@ -842,7 +854,7 @@ let windowsGpuStackCookieFallbackSticky = false
 let windowsGpuStackCookieRelaunchAttempted = false
 
 if (IS_WINDOWS) {
-  const windowsGpuUserData = app.getPath('userData')
+  const windowsGpuUserData = desktopUserData
 
   const gpuStackCookieDecision = decideWindowsGpuStackCookieLaunch({
     argv: process.argv,
@@ -931,7 +943,7 @@ const nvidiaEglRecovery = createNvidiaEglRecovery({
   bootWindow: linuxGpuBootWindow,
   driverMajor: NVIDIA_DRIVER_MAJOR,
   driverVersion: NVIDIA_DRIVER_VERSION,
-  userData: app.getPath('userData'),
+  userData: desktopUserData,
   appVersion: app.getVersion(),
   buildIdentity: launchBuildIdentity({ appVersion: app.getVersion(), installStamp: INSTALL_STAMP }),
   env: process.env,
@@ -975,7 +987,7 @@ const LINUX_GPU_SOFTWARE_ACTIVE =
   Boolean(REMOTE_DISPLAY_REASON) || NVIDIA_EGL_FALLBACK.enable || alreadyHasDisableGpu(process.argv, process.env)
 
 if (process.platform === 'linux') {
-  const linuxGpuUserData = app.getPath('userData')
+  const linuxGpuUserData = desktopUserData
 
   const linuxGpuDecision = decideLinuxGpuLaunch({
     argv: process.argv,
@@ -1052,7 +1064,7 @@ let windowsNoSandboxRelaunchAttempted = false
 // an app update re-probes the sandbox once. Windows-only extras (ACL repair,
 // renderer crash-loop relaunch) stay inside the IS_WINDOWS branch.
 if (IS_WINDOWS || process.platform === 'linux') {
-  const windowsUserData = app.getPath('userData')
+  const windowsUserData = desktopUserData
   const priorMarker = readSandboxMarker(windowsUserData)
 
   // Best-effort ACL repair, only when the last boot aborted or the fallback is
@@ -1119,7 +1131,7 @@ if (IS_WINDOWS || process.platform === 'linux') {
     windowsSandboxFallbackReason = 'gpu-breakpoint'
 
     try {
-      writeSandboxMarker(app.getPath('userData'), fallbackMarker('gpu-breakpoint', app.getVersion()))
+      writeSandboxMarker(desktopUserData, fallbackMarker('gpu-breakpoint', app.getVersion()))
     } catch {
       void 0
     }
@@ -1171,7 +1183,7 @@ if (IS_WINDOWS || process.platform === 'linux') {
       windowsSandboxFallbackReason = 'gpu-breakpoint'
 
       try {
-        writeSandboxMarker(app.getPath('userData'), fallbackMarker('gpu-breakpoint', app.getVersion()))
+        writeSandboxMarker(desktopUserData, fallbackMarker('gpu-breakpoint', app.getVersion()))
       } catch {
         void 0
       }
@@ -1198,7 +1210,7 @@ if (IS_WINDOWS || process.platform === 'linux') {
       const reason = linuxGpuFallbackReasonForDeath(details?.reason)
 
       try {
-        writeLinuxGpuMarker(app.getPath('userData'), linuxGpuFallbackMarker(reason, app.getVersion()))
+        writeLinuxGpuMarker(desktopUserData, linuxGpuFallbackMarker(reason, app.getVersion()))
       } catch {
         void 0
       }
@@ -1217,7 +1229,13 @@ if (IS_WINDOWS || process.platform === 'linux') {
   })
 }
 
-registerSaaSAccount(sender => mainWindow?.webContents === sender)
+registerSaaSAccount(sender => mainWindow?.webContents === sender, saasRoot, saasWorkspace, () => {
+  relaunchApp(relauncher, { args: process.argv.slice(1) })
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.hide()
+  }
+  void exitAfterBackendShutdown(0)
+})
 
 ipcMain.handle('hermes:get-remote-display-reason', () => REMOTE_DISPLAY_REASON)
 ipcMain.handle('hermes:embed-host:origin', () => embedHostOrigin())
@@ -1256,9 +1274,12 @@ if (INSTALL_STAMP) {
   )
 }
 
-const DESKTOP_PROFILE_CONFIG_PATH: string = path.join(app.getPath('userData'), 'active-profile.json')
+const DESKTOP_PROFILE_CONFIG_PATH: string = path.join(desktopUserData, 'active-profile.json')
 
-const HERMES_HOME: string = resolveMainHermesHome(app.getPath('home'))
+const HERMES_HOME: string = saasWorkspace?.hermesHome ?? legacyHermesHome
+if (saasWorkspace) {
+  setSensitiveHermesHome(HERMES_HOME, legacyHermesHome)
+}
 
 // #77311: `desktop.electron_flags` and the renderer heap ceiling
 // (`desktop.renderer_max_old_space_mb`) used to reach Chromium only through
@@ -1301,14 +1322,14 @@ if (isPrimaryInstance) {
   // A deliberate restart is no GPU failure: settle both ladders' boot witnesses before it.
   relaunchIfNoSandboxCameTooLate(relauncher, () => {
     nvidiaEglRecovery.cleanExit()
-    clearLinuxGpuBootMarker(app.getPath('userData'), linuxGpuFallbackSticky)
+    clearLinuxGpuBootMarker(desktopUserData, linuxGpuFallbackSticky)
   })
 }
 
 // ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
 // install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
 // up with identical layouts and can share one install.
-const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
+const ACTIVE_HERMES_ROOT = path.join(legacyHermesHome, 'hermes-agent')
 setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
 // VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
 const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
@@ -1326,12 +1347,12 @@ const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
 const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstrap-complete')
 const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
-const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
-const DESKTOP_INSTALLATION_PATH = path.join(app.getPath('userData'), 'desktop-installation.json')
-const DESKTOP_UPDATE_CONFIG_PATH = path.join(app.getPath('userData'), 'updates.json')
-const DESKTOP_WINDOW_STATE_PATH = path.join(app.getPath('userData'), 'window-state.json')
-const DESKTOP_BACKEND_OWNERSHIP_PATH = path.join(app.getPath('userData'), 'backend-ownership.json')
-const DESKTOP_MANAGED_SSH_RECOVERY_PATH = path.join(app.getPath('userData'), 'managed-ssh-update-recovery.json')
+const DESKTOP_CONNECTION_CONFIG_PATH = path.join(desktopUserData, 'connection.json')
+const DESKTOP_INSTALLATION_PATH = path.join(desktopUserData, 'desktop-installation.json')
+const DESKTOP_UPDATE_CONFIG_PATH = path.join(desktopUserData, 'updates.json')
+const DESKTOP_WINDOW_STATE_PATH = path.join(desktopUserData, 'window-state.json')
+const DESKTOP_BACKEND_OWNERSHIP_PATH = path.join(desktopUserData, 'backend-ownership.json')
+const DESKTOP_MANAGED_SSH_RECOVERY_PATH = path.join(desktopUserData, 'managed-ssh-update-recovery.json')
 
 const { readManagedSshRecoveryRecords, persistManagedSshRecovery, markManagedSshRecoveryLaunching, recordManagedSshRecoveryAttempt, clearManagedSshRecovery } =
   createManagedSshRecoveryJournal(DESKTOP_MANAGED_SSH_RECOVERY_PATH)
@@ -1442,7 +1463,7 @@ interface TitleBarThemeState { background?: string | null; mode?: string | null 
 // 'hermes:native-theme' ('dark' | 'light' | 'system'); we pin
 // nativeTheme.themeSource to it and persist the value so cold launches paint
 // correctly before the renderer has even loaded.
-const NATIVE_THEME_CONFIG_PATH = path.join(app.getPath('userData'), 'native-theme.json')
+const NATIVE_THEME_CONFIG_PATH = path.join(desktopUserData, 'native-theme.json')
 nativeTheme.themeSource = readPersistedThemeSource(NATIVE_THEME_CONFIG_PATH)
 
 // Window translucency (see-through window). One lever, 0–100; 0 = off (the
@@ -1454,7 +1475,7 @@ nativeTheme.themeSource = readPersistedThemeSource(NATIVE_THEME_CONFIG_PATH)
 // uses DWM acrylic/mica/tabbed. Persisted so a cold launch applies it at
 // window creation, before the renderer reports its value.
 // macOS + Windows only, gated at the value itself (see nativeOpacityFor).
-const TRANSLUCENCY_CONFIG_PATH = path.join(app.getPath('userData'), 'translucency.json')
+const TRANSLUCENCY_CONFIG_PATH = path.join(desktopUserData, 'translucency.json')
 
 function readPersistedTranslucency() {
   try {
@@ -1826,7 +1847,7 @@ function registerMediaProtocol(): void {
       )
   })
 
-  protocol.handle(MEDIA_PROTOCOL, handler)
+  desktopSession().protocol.handle(MEDIA_PROTOCOL, handler)
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -1942,7 +1963,7 @@ let connectionConfigCacheMtime: number | null = null
 
 const gatewayConnectionsStore = createDesktopGatewayConnectionsStore({
   root: uiPreferencesRoot(HERMES_HOME),
-  userData: app.getPath('userData'),
+  userData: desktopUserData,
   readV1Config: () => readDesktopConnectionConfig(),
   decrypt: secret => decryptDesktopSecret(secret),
   log: message => rememberLog(message)
@@ -3303,7 +3324,7 @@ const schedulePersistWindowState = debounce(persistWindowState, 250)
 // can move or recreate — wiping the zoom setting exactly when the user just
 // recovered from a crash (#56726). JSON survives; localStorage is kept as a
 // secondary mirror so pre-JSON installs migrate transparently on first read.
-const DESKTOP_ZOOM_STATE_PATH = path.join(app.getPath('userData'), 'zoom-state.json')
+const DESKTOP_ZOOM_STATE_PATH = path.join(desktopUserData, 'zoom-state.json')
 
 function readZoomState() {
   try {
@@ -4684,7 +4705,7 @@ function sanitizeWorkspaceCwd(cwd) {
 const DEFAULT_PROJECT_DIR_CONFIG_FILENAME = 'project-dir.json'
 
 function defaultProjectDirConfigPath() {
-  return path.join(app.getPath('userData'), DEFAULT_PROJECT_DIR_CONFIG_FILENAME)
+  return path.join(desktopUserData, DEFAULT_PROJECT_DIR_CONFIG_FILENAME)
 }
 
 function readDefaultProjectDir() {
@@ -5433,7 +5454,7 @@ async function writeComposerImage(buffer, ext = '.png', name = '') {
 
   const normalizedExt = rawExt.startsWith('.') ? rawExt : `.${rawExt}`
   const safeExt = /^\.[a-z0-9]{1,5}$/.test(normalizedExt) ? normalizedExt : '.png'
-  const dir = path.join(app.getPath('userData'), 'composer-images')
+  const dir = path.join(desktopUserData, 'composer-images')
   await fs.promises.mkdir(dir, { recursive: true })
   const stamp = composerImageTimestamp()
   const random = crypto.randomBytes(3).toString('hex')
@@ -6561,7 +6582,7 @@ function installContextMenuBridge(window: BrowserWindow) {
 // the URL carried. Route every download to Downloads, name hermes-media:// saves
 // after the file, and guarantee a MIME-derived extension.
 function installDownloadHandling() {
-  session.defaultSession.on('will-download', (_event, item) => {
+  desktopSession().on('will-download', (_event, item) => {
     const suggested = mediaProtocolDownloadName(item.getURL()) || item.getFilename() || 'download'
     const hasExtension = Boolean(path.extname(suggested))
     const extension = hasExtension ? '' : extensionForMimeType(item.getMimeType())
@@ -6588,7 +6609,7 @@ function installDownloadHandling() {
 function installMediaPermissions() {
   // The app's own windows: microphone/camera capture and fullscreen (see
   // isMediaCapturePermission for the Windows check-handler and metadata rules).
-  installSessionPermissionPolicy(session.defaultSession, isMediaCapturePermission)
+  installSessionPermissionPolicy(desktopSession(), isMediaCapturePermission)
 }
 
 // ---------------------------------------------------------------------------
@@ -6630,7 +6651,7 @@ function getOauthSession() {
   }
 
   // Sign-in pages in this jar never need a browser permission.
-  oauthSession = installSessionPermissionPolicy(session.fromPartition(OAUTH_SESSION_PARTITION), denyAllPermissions)
+  oauthSession = installSessionPermissionPolicy(workspaceSession(OAUTH_SESSION_PARTITION), denyAllPermissions)
   installRemoteHeaderRulesOnSession(oauthSession)
 
   return oauthSession
@@ -6675,7 +6696,7 @@ function oauthSessionForPartition(partition) {
   let sess = oauthSessionsByPartition.get(partition)
 
   if (!sess) {
-    sess = installSessionPermissionPolicy(session.fromPartition(partition), denyAllPermissions)
+    sess = installSessionPermissionPolicy(workspaceSession(partition), denyAllPermissions)
     oauthSessionsByPartition.set(partition, sess)
     installRemoteHeaderRulesOnSession(sess)
   }
@@ -6684,7 +6705,7 @@ function oauthSessionForPartition(partition) {
 }
 
 // Cold-start cookie-jar warm-up. A `persist:` partition materialized via
-// session.fromPartition() loads its on-disk cookie store LAZILY: the very first
+// workspaceSession() loads its on-disk cookie store LAZILY: the very first
 // cookies.get() on a fresh cold start can resolve BEFORE the jar has finished
 // hydrating from disk and return an empty array — even though the user is
 // signed in. That false-negative used to make hasLiveOauthSession() report
@@ -6840,7 +6861,7 @@ async function hasLiveOauthSession(baseUrl) {
 const oauthSharedUrls = () => [resolvePortalBaseUrl(), ...connectionConfigUrls(readDesktopConnectionConfig())]
 
 const clearRemovedOauthJars = createRemovedConnectionCookieCleaner({
-  sessionFor: partition => (partition === OAUTH_SESSION_PARTITION ? getOauthSession() : app.isReady() ? session.fromPartition(partition) : null),
+  sessionFor: partition => (partition === OAUTH_SESSION_PARTITION ? getOauthSession() : app.isReady() ? workspaceSession(partition) : null),
   clearMirror: (partition, url) => remoteSessionCookies.clear(partition, url),
   v1RemoteUrl: () => readDesktopConnectionConfig()?.remote?.url,
   sharedUrls: oauthSharedUrls
@@ -7427,7 +7448,7 @@ async function freshGatewayWsUrl(profile, webContentsId) {
 const localGatewayDescriptor = (passive = false) => ensureRegistryBackend(LOCAL_CONNECTION_ID, 'default', '', { authHost: true, passive })
 const localGatewayCall = async (requestPath, request) => fetchJsonForBackend(await localGatewayDescriptor(), requestPath, request)
 const hermesCloud = createHermesCloudRuntime({
-  userDataDir: () => app.getPath('userData'),
+  userDataDir: () => desktopUserData,
   portalBaseUrl: resolvePortalBaseUrl,
   normalizeUrl: normalizeRemoteBaseUrl,
   nativeTokens: {
@@ -7454,7 +7475,7 @@ const hermesCloud = createHermesCloudRuntime({
 // silently reuse a portal session after a Cloud sign-out, so drop them: on
 // every Cloud sign-out, and once for installs upgrading from the cookie flow.
 function _legacyPortalCookiesPurgedMarkerPath() {
-  return path.join(app.getPath('userData'), 'hermes-cloud-legacy-portal-cookies-purged')
+  return path.join(desktopUserData, 'hermes-cloud-legacy-portal-cookies-purged')
 }
 
 async function clearLegacyPortalCookies(): Promise<boolean> {
@@ -7497,7 +7518,7 @@ function purgeLegacyPortalCookiesAtStartup() {
 // Gateway exposes the toggle; flipping it re-encrypts (or decrypts) the
 // stored secrets in place.
 // ---------------------------------------------------------------------------
-const SECRET_STORAGE_POLICY_PATH = path.join(app.getPath('userData'), SECRET_STORAGE_POLICY_FILE)
+const SECRET_STORAGE_POLICY_PATH = path.join(desktopUserData, SECRET_STORAGE_POLICY_FILE)
 
 const _secretStoragePolicyIo = {
   readText: () => fs.readFileSync(SECRET_STORAGE_POLICY_PATH, 'utf8'),
@@ -7897,7 +7918,7 @@ function installRemoteHeaderRulesOnSession(sess) {
 
   remoteHeaderSessions.add(sess)
 
-  if (sess === session.defaultSession) {
+  if (sess === desktopSession()) {
     // Native one-use gateway dials (renderer WebSocket) drop Origin and ride
     // the minted ticket; every other request keeps the remote-header path,
     // including its per-request redirect-hop strip (same bookkeeping as
@@ -7932,7 +7953,7 @@ function installRemoteHeaderRulesOnSession(sess) {
 }
 
 function installRemoteHeaderRules() {
-  installRemoteHeaderRulesOnSession(session.defaultSession)
+  installRemoteHeaderRulesOnSession(desktopSession())
 }
 
 function readDesktopConnectionConfig() {
@@ -9802,6 +9823,7 @@ async function ensureBackend(
   profile,
   opts: { inheritsPrimary?: boolean; passive?: boolean; request?: { method?: string; path?: string } } = {}
 ) {
+  assertSaaSWorkspaceAccess()
   const request = primaryBootRequest(profile, primaryProfileKey(), opts.inheritsPrimary)
   const key = request.key
   const passive = Boolean(opts.passive)
@@ -9870,6 +9892,7 @@ async function ensureRegistryBackend(
   managedUpdateCorrelation = '',
   opts: { authHost?: boolean; passive?: boolean } = {}
 ) {
+  assertSaaSWorkspaceAccess()
   const passive = Boolean(opts.passive)
   const registry = readDesktopConnectionsRegistry()
   const id = registryDialConnectionId(connectionId, registry.primary)
@@ -10996,6 +11019,7 @@ function latchedBootFailure(): Error | null {
 }
 
 async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
+  assertSaaSWorkspaceAccess()
   // Only the single-instance lock holder may reap/spawn/claim the desktop
   // backend. A lock-losing instance must stay inert even if some path reaches
   // here (e.g. the deferred-quit window before `ready`): its reapOrphans()
@@ -11433,9 +11457,12 @@ function installPreviewGuestPreload() {
     }
 
     contents.on('will-attach-webview', (_attachEvent, webPreferences, params) => {
-      applyPreviewGuestAttachPrefs(webPreferences, params.partition, PREVIEW_GUEST_PRELOAD_PATH, p =>
-        installPreviewFileScope(session.fromPartition(p))
-      )
+      applyPreviewGuestAttachPrefs(webPreferences, params.partition, PREVIEW_GUEST_PRELOAD_PATH, p => {
+        const scoped = workspaceSession(p)
+        webPreferences.partition = workspacePartition(p)
+        webPreferences.session = scoped
+        return installPreviewFileScope(scoped)
+      })
     })
   })
 }
@@ -11458,7 +11485,7 @@ function installPreviewGuestPreload() {
 const sessionWindows = createSessionWindowRegistry()
 
 const minimizeToTray = createMinimizeToTray({
-  preferencesPath: path.join(app.getPath('userData'), 'minimize-to-tray.json'),
+  preferencesPath: path.join(desktopUserData, 'minimize-to-tray.json'),
   getIconPath: getAppIconPath,
   // A tray click is an explicit relaunch gesture (#130810): restore with
   // activation (show + focus), not the ambient showInactive path.
@@ -11520,7 +11547,7 @@ function spawnSecondaryWindow({
     // covers it. ready-to-show fires after the boot-time paint in
     // themes/context.tsx, so the window appears already themed.
     show: false,
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
+    webPreferences: { ...chatWindowWebPreferences(PRELOAD_PATH), session: desktopSession() }
   })
 
   // Chat-surface registration: applyWindowTranslucency swaps this window's
@@ -11616,7 +11643,7 @@ function spawnBrowserWindow(tabId) {
     ...chatWindowSurfaceOptions(),
     icon,
     show: false,
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
+    webPreferences: { ...chatWindowWebPreferences(PRELOAD_PATH), session: desktopSession() }
   })
 
   windowChrome.track(win, 'browser')
@@ -11724,7 +11751,7 @@ function createInstanceWindow(
     ...chatWindowSurfaceOptions(),
     icon,
     show: false,
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
+    webPreferences: { ...chatWindowWebPreferences(PRELOAD_PATH), session: desktopSession() }
   })
 
   registerChatWindow(win)
@@ -11862,6 +11889,7 @@ function spawnPetOverlayWindow(bounds) {
     // Fully transparent — the renderer paints only the sprite + bubble.
     backgroundColor: '#00000000',
     webPreferences: {
+      session: desktopSession(),
       preload: PRELOAD_PATH,
       contextIsolation: true,
       sandbox: true,
@@ -12066,7 +12094,7 @@ let hudProfile: string | null = null
 // of a game chat frame, and where one belongs. Defaults only: once the user
 // moves or resizes the HUD, hud-state.json wins (same pattern as the main
 // window's window-state.json).
-const HUD_STATE_PATH = path.join(app.getPath('userData'), 'hud-state.json')
+const HUD_STATE_PATH = path.join(desktopUserData, 'hud-state.json')
 
 function readHudState() {
   try {
@@ -12390,7 +12418,7 @@ function spawnHudWindow(sessionId, profile) {
     // The full chat webPreferences — this window streams a real transcript, so
     // it needs everything a chat window needs (preload bridge, autoplay for
     // voice, the shared throttling contract).
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
+    webPreferences: { ...chatWindowWebPreferences(PRELOAD_PATH), session: desktopSession() }
   })
 
   applyHudElectronOverlay(win, process.platform)
@@ -12581,7 +12609,7 @@ function closeHudWindow() {
 // the shortcut on a cold launch without the renderer ever visiting Settings),
 // same authority split as keep-awake. Registration failure is surfaced, never
 // swallowed: a chord another app already owns comes back as `error: 'taken'`.
-const QUICK_ENTRY_CONFIG_PATH = path.join(app.getPath('userData'), 'quick-entry.json')
+const QUICK_ENTRY_CONFIG_PATH = path.join(desktopUserData, 'quick-entry.json')
 
 let quickEntryWindow: BrowserWindow | null = null
 
@@ -12647,6 +12675,7 @@ function spawnQuickEntryWindow() {
     show: false,
     backgroundColor: '#00000000',
     webPreferences: {
+      session: desktopSession(),
       preload: PRELOAD_PATH,
       contextIsolation: true,
       sandbox: true,
@@ -12790,6 +12819,22 @@ function closeQuickEntryWindow() {
   quickEntryWindow = null
 }
 
+function workspacePartition(partition: string) {
+  if (!saasWorkspace || !partition.startsWith('persist:')) {
+    return partition
+  }
+
+  return partition + '-saas-' + (saasWorkspace.bootKey ?? 'signed-out')
+}
+
+function workspaceSession(partition: string) {
+  return session.fromPartition(workspacePartition(partition))
+}
+
+function desktopSession() {
+  return saasWorkspace ? workspaceSession('persist:hermes-desktop') : session.defaultSession
+}
+
 function createWindow(bootRenderer?: { index: string; missing: string[] } | null) {
   const icon = getAppIconPath()
   const savedWindowState = readWindowState()
@@ -12817,7 +12862,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
     // live answer keeps painting while visible but blurred or occluded,
     // without forcing hidden/minimized windows to paint. See
     // session-windows.ts and stream-throttle.ts.
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
+    webPreferences: { ...chatWindowWebPreferences(PRELOAD_PATH), session: desktopSession() }
   })
 
   const createdMainWindow = mainWindow
@@ -12871,7 +12916,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
       if (IS_WINDOWS || process.platform === 'linux') {
         try {
           writeSandboxMarker(
-            app.getPath('userData'),
+            desktopUserData,
             markerAfterSuccessfulBoot({
               fallbackActive: windowsSandboxFallbackSticky,
               reason: windowsSandboxFallbackReason,
@@ -12884,7 +12929,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
 
         try {
           writeGpuStackCookieMarker(
-            app.getPath('userData'),
+            desktopUserData,
             markerAfterSuccessfulGpuStackCookieBoot({
               fallbackActive: windowsGpuStackCookieFallbackSticky,
               appVersion: app.getVersion()
@@ -12901,7 +12946,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
       if (process.platform === 'linux') {
         try {
           writeLinuxGpuMarker(
-            app.getPath('userData'),
+            desktopUserData,
             linuxGpuMarkerAfterSuccessfulBoot({
               fallbackActive: linuxGpuFallbackSticky,
               appVersion: app.getVersion()
@@ -12942,7 +12987,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
 
               try {
                 writeLinuxGpuMarker(
-                  app.getPath('userData'),
+                  desktopUserData,
                   linuxGpuFallbackMarker('gpu-launch-failure', app.getVersion())
                 )
               } catch {
@@ -13046,7 +13091,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
 
           try {
             writeGpuStackCookieMarker(
-              app.getPath('userData'),
+              desktopUserData,
               gpuStackCookieFallbackMarker('renderer-crash-loop', app.getVersion())
             )
           } catch {
@@ -13103,7 +13148,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
         windowsSandboxFallbackReason = 'renderer-crash-loop'
 
         try {
-          writeSandboxMarker(app.getPath('userData'), fallbackMarker('renderer-crash-loop', app.getVersion()))
+          writeSandboxMarker(desktopUserData, fallbackMarker('renderer-crash-loop', app.getVersion()))
         } catch {
           void 0
         }
@@ -13208,8 +13253,10 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
   // shared (backendConnectionState), so the renderer's getConnection() joins
   // this in-flight boot instead of duplicating it; early boot-progress events
   // the renderer misses are recovered by its getBootProgress() pull on mount.
-  const startup = defaultRoute ? connectDesktopProfileRoute(defaultRoute) : startHermes()
-  startup.catch(error => rememberLog(error.stack || error.message))
+  if (!saasWorkspace) {
+    const startup = defaultRoute ? connectDesktopProfileRoute(defaultRoute) : startHermes()
+    startup.catch(error => rememberLog(error.stack || error.message))
+  }
 
   mainWindow.webContents.once('did-finish-load', () => {
     // Zoom restore is handled by wireCommonWindowHandlers (shared with session
@@ -13228,6 +13275,7 @@ ipcMain.handle('hermes:connection', withCloudSignInSentinel(withSshGatewayAttach
 })))
 
 async function connectDesktopProfileRoute(route: DesktopProfileRoute, sender?: Electron.WebContents, inherits = false) {
+  assertSaaSWorkspaceAccess()
   // Coalesce concurrent renderer dials for one profile scope (#90812): the
   // renderer-side reconnect lock is per-window, so two windows waking at once
   // both land here. The claim key mirrors ensureBackend()'s own profile
@@ -13478,7 +13526,7 @@ ipcMain.handle('hermes:window:openInTerminal', async (_event, sessionId, opts) =
     }
 
     const { cwd } = sanitizeWorkspaceCwd(opts?.cwd)
-    const scriptDir = path.join(app.getPath('userData'), 'open-in-terminal')
+    const scriptDir = path.join(desktopUserData, 'open-in-terminal')
     fs.mkdirSync(scriptDir, { recursive: true })
 
     const scriptPath = path.join(
@@ -13525,7 +13573,7 @@ ipcMain.on('hermes:wake-indicator:set', (_event, state) => {
 // --- Text size (zoom) -------------------------------------------------------
 // The settings UI drives the same clamped zoom scale as the Ctrl/Cmd
 // shortcuts and the View menu. Reads and writes target the asking window.
-registerPreparedSubmissions()
+registerPreparedSubmissions(desktopUserData)
 
 ipcMain.handle('hermes:zoom:get', event => {
   const window = BrowserWindow.fromWebContents(event.sender)
@@ -14689,7 +14737,8 @@ ipcMain.on('hermes:previewShortcutActive', (_event, active) => {
 registerPreviewGuestIpc(owner => streamThrottle.holdWindow(owner))
 // The in-app browser's real-profile sign-ins: main decides "local" from the route's own connection.
 registerPreviewSignins({
-  userData: app.getPath('userData'),
+  sessionForPartition: workspaceSession,
+  userData: desktopUserData,
   log: rememberLog,
   resolveRoute: async (sender, profile, connectionId) => {
     const source = windowConnectionRoutes.get(sender.id) ?? null
@@ -15372,7 +15421,7 @@ const nativeNotifications = registerNativeNotifications({
 // persisted MB value so every IPC read honours Settings → Chat without the
 // renderer having to pass maxBytes on each call. Default is 16 MB; clamp
 // lives in hardening.ts.
-const DATA_URL_READ_MAX_CONFIG_PATH = path.join(app.getPath('userData'), 'data-url-read-max.json')
+const DATA_URL_READ_MAX_CONFIG_PATH = path.join(desktopUserData, 'data-url-read-max.json')
 
 function readPersistedDataUrlReadMaxMb() {
   try {
@@ -15861,7 +15910,7 @@ ipcMain.on('hermes:translucency', (_event, payload) => {
 // store/keep-awake + power-save.ts.
 const keepAwake = createKeepAwakeController({
   blocker: powerSaveBlocker,
-  configPath: path.join(app.getPath('userData'), 'keep-awake.json'),
+  configPath: path.join(desktopUserData, 'keep-awake.json'),
   isWorking: () => isAnyTurnInFlight(),
   log: rememberLog,
   // The main chat window only: Quick Entry and the HUD have no toast surface.
@@ -15994,7 +16043,7 @@ ipcMain.on('hermes:quick-entry:dismiss', () => hideQuickEntryWindow())
 // Disable F12 DevTools: maintained in the main process so a cold launch
 // restores it before any window is shown (applied on ready). The renderer
 // toggles it from Settings → Advanced over IPC. See store/disable-f12.
-const DISABLE_F12_CONFIG_PATH = path.join(app.getPath('userData'), 'disable-f12.json')
+const DISABLE_F12_CONFIG_PATH = path.join(desktopUserData, 'disable-f12.json')
 
 function readPersistedDisableF12() {
   try {
@@ -16018,7 +16067,7 @@ ipcMain.on('hermes:devtools:disable-f12', (_event, on) => {
 // Free-tier browser challenge: a hidden portal window (electron/challenge-window.ts).
 registerChallengeWindowIpc({
   isReady: () => app.isReady(),
-  getSession: () => session.fromPartition(CHALLENGE_PARTITION),
+  getSession: () => workspaceSession(CHALLENGE_PARTITION),
   resolvePortalBaseUrl,
   createWindow: options => new BrowserWindow(options),
   rememberLog
@@ -16505,7 +16554,7 @@ function fallbackUninstallSummary(): UninstallSummaryDetails {
     gui_installed: true,
     source_built_artifacts: [],
     packaged_app_paths: [],
-    userdata_dir: app.getPath('userData'),
+    userdata_dir: desktopUserData,
     userdata_exists: true,
     platform: process.platform,
     probe: 'fallback'
@@ -17112,7 +17161,7 @@ app.whenReady().then(async () => {
 // won't enable any without an explicit language.
 function configureSpellChecker() {
   try {
-    const defaultSession = session.defaultSession
+    const defaultSession = desktopSession()
 
     if (!defaultSession || typeof defaultSession.setSpellCheckerLanguages !== 'function') {
       return
@@ -17361,7 +17410,7 @@ app.on('before-quit', event => {
   // clean quit, while an engaged fallback keeps its sticky marker.
   if ((IS_WINDOWS || process.platform === 'linux') && !windowsSandboxFallbackSticky) {
     try {
-      writeSandboxMarker(app.getPath('userData'), markerAfterSuccessfulBoot({ fallbackActive: false }))
+      writeSandboxMarker(desktopUserData, markerAfterSuccessfulBoot({ fallbackActive: false }))
     } catch {
       void 0
     }
@@ -17369,7 +17418,7 @@ app.on('before-quit', event => {
 
   // #124843: a clean quit mid-boot must not trip next-launch --disable-gpu.
   if (process.platform === 'linux') {
-    clearLinuxGpuBootMarker(app.getPath('userData'), linuxGpuFallbackSticky)
+    clearLinuxGpuBootMarker(desktopUserData, linuxGpuFallbackSticky)
   }
 
   // The always-on-top overlay isn't a "real" app window; close it so a stray

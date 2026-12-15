@@ -1,11 +1,13 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 
-import { app, ipcMain, safeStorage, shell } from 'electron'
+import { ipcMain, safeStorage, shell } from 'electron'
 
+import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
 import type { SaaSAccount, SaaSSession } from './saas-account-types'
+import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
 interface Tokens {
   access_token: string
@@ -15,6 +17,20 @@ interface Tokens {
 class ResponseError extends Error {
   constructor(readonly status: number) {
     super('Hermes account service returned an error')
+  }
+}
+
+export function saasAccountEnabled(): boolean {
+  return Boolean(process.env.HERMES_SAAS_ORIGIN || process.env.HERMES_DESKTOP_DEV_SERVER)
+}
+
+let storageRoot: string
+let workspace: ReturnType<typeof createSaaSWorkspaceStorage> | null = null
+let workspaceAccess = false
+
+export function assertSaaSWorkspaceAccess() {
+  if (workspace && !workspaceAccess) {
+    throw new Error('Open your SaaS workspace before connecting')
   }
 }
 
@@ -63,7 +79,7 @@ function tokenRequest(route: string, body: object) {
 }
 
 function storagePath() {
-  return path.join(app.getPath('userData'), 'saas-account.enc')
+  return path.join(storageRoot, 'saas-account.enc')
 }
 
 function assertStorage() {
@@ -72,7 +88,7 @@ function assertStorage() {
   }
 }
 
-function readTokens(): Tokens | null {
+function readTokens(): { tokens: Tokens; account?: SaaSAccount } | null {
   let content: Buffer
   try {
     content = readFileSync(storagePath())
@@ -84,15 +100,14 @@ function readTokens(): Tokens | null {
   }
   assertStorage()
   const saved = JSON.parse(safeStorage.decryptString(content))
-  return saved.origin === origin() ? saved.tokens : null
+  return saved.origin === origin() ? saved : null
 }
 
-function saveTokens(tokens: Tokens) {
+function saveTokens(tokens: Tokens, account?: SaaSAccount) {
   assertStorage()
   const file = storagePath()
-  const encrypted = safeStorage.encryptString(JSON.stringify({ origin: origin(), tokens }))
-  writeFileSync(file + '.tmp', encrypted, { mode: 0o600 })
-  renameSync(file + '.tmp', file)
+  const encrypted = safeStorage.encryptString(JSON.stringify({ origin: origin(), tokens, account }))
+  writeSecretFileAtomic(file, encrypted)
 }
 
 function bearer(tokens: Tokens) {
@@ -101,36 +116,64 @@ function bearer(tokens: Tokens) {
 
 let refresh: Promise<SaaSSession> | undefined
 let signingOut: Promise<{ revoked: boolean }> | undefined
+function accountSession(account: SaaSAccount, offline = false): SaaSSession {
+  const key = saasWorkspaceKey(origin(), account)
+  const view = workspace?.inspect(key)
+  workspaceAccess = view === 'ready'
+  return { account, needsAuthorization: false, workspace: view, offline }
+}
+
 async function currentSession(): Promise<SaaSSession> {
-  const tokens = readTokens()
-  if (!tokens) {
+  const saved = readTokens()
+  if (!saved) {
     return { account: null, needsAuthorization: false }
   }
+  let { tokens } = saved
   try {
-    return { account: await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) }), needsAuthorization: false }
+    let account: SaaSAccount
+    try {
+      account = await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) })
+    } catch (error) {
+      if (!(error instanceof ResponseError) || error.status !== 401) {
+        throw error
+      }
+      tokens = await tokenRequest('/auth/refresh', { refresh_token: tokens.refresh_token })
+      saveTokens(tokens, saved.account)
+      account = await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) })
+    }
+    const result = accountSession(account)
+    if (
+      tokens !== saved.tokens ||
+      saved.account?.id !== account.id ||
+      saved.account.personal_workspace_id !== account.personal_workspace_id ||
+      saved.account.email !== account.email
+    ) {
+      saveTokens(tokens, account)
+    }
+    return result
   } catch (error) {
-    if (!(error instanceof ResponseError) || error.status !== 401) {
-      throw error
+    if (error instanceof ResponseError && error.status === 401) {
+      workspaceAccess = false
+      return { account: null, needsAuthorization: true }
     }
-  }
-  try {
-    const replacement = await tokenRequest('/auth/refresh', { refresh_token: tokens.refresh_token })
-    saveTokens(replacement)
-    return {
-      account: await request<SaaSAccount>('/auth/me', { headers: bearer(replacement) }),
-      needsAuthorization: false
+    if (
+      error instanceof Error &&
+      error.message === 'saas_account_unavailable' &&
+      saved.account &&
+      workspace?.inspect(saasWorkspaceKey(origin(), saved.account)) === 'ready'
+    ) {
+      return accountSession(saved.account, true)
     }
-  } catch (error) {
-    if (!(error instanceof ResponseError) || error.status !== 401) {
-      throw error
-    }
-    return { account: null, needsAuthorization: true }
+    throw error
   }
 }
 
 function session(): Promise<SaaSSession> {
   if (signingOut) {
     return signingOut.then(() => session())
+  }
+  if (pending) {
+    throw new Error('Authorization is in progress')
   }
   refresh ??= currentSession().finally(() => {
     refresh = undefined
@@ -153,6 +196,9 @@ async function signIn(): Promise<SaaSAccount> {
   let redirectUri = ''
   const server = createServer()
   try {
+    if (refresh) {
+      await refresh.catch(() => undefined)
+    }
     // Report an unreachable account service before waiting for the browser callback.
     await request('/health/live', { signal })
     signal.throwIfAborted()
@@ -214,7 +260,9 @@ async function signIn(): Promise<SaaSAccount> {
     signal.throwIfAborted()
     const identity = await request<SaaSAccount>('/auth/me', { headers: bearer(tokens) })
     signal.throwIfAborted()
-    saveTokens(tokens)
+    saasWorkspaceKey(base, identity)
+    saveTokens(tokens, identity)
+    workspaceAccess = false
     return identity
   } catch (error) {
     if (controller.signal.aborted || error instanceof NativeLoginCancelledError) {
@@ -234,7 +282,7 @@ async function finishSignOut(localOnly: boolean) {
   if (refresh) {
     await refresh.catch(() => undefined)
   }
-  const tokens = localOnly ? null : readTokens()
+  const tokens = localOnly ? null : readTokens()?.tokens
   if (tokens) {
     try {
       await request('/auth/logout', { method: 'POST', headers: bearer(tokens) })
@@ -244,7 +292,9 @@ async function finishSignOut(localOnly: boolean) {
       }
     }
   }
+  workspaceAccess = false
   rmSync(storagePath(), { force: true })
+  workspace?.deactivate()
   return { revoked: !localOnly }
 }
 
@@ -255,23 +305,83 @@ function signOut(localOnly: boolean) {
   return signingOut
 }
 
-export function registerSaaSAccount(ownsWindow: (sender: Electron.WebContents) => boolean) {
+export function registerSaaSAccount(
+  ownsWindow: (sender: Electron.WebContents) => boolean,
+  root: string,
+  workspaceStorage: ReturnType<typeof createSaaSWorkspaceStorage> | null,
+  restart: () => void
+) {
+  storageRoot = root
+  workspace = workspaceStorage
+  let restarting = false
+
+  function restartWorkspace() {
+    restarting = true
+    workspaceAccess = false
+    restart()
+  }
+
+  async function openWorkspace(decision?: unknown) {
+    if (!workspace || pending || signingOut) {
+      throw new Error('The workspace cannot be changed now')
+    }
+    if (decision === 'guest') {
+      if (readTokens()) {
+        throw new Error('Sign out before opening a guest workspace')
+      }
+      if (workspace.bootKey !== null) {
+        workspace.deactivate()
+        restartWorkspace()
+      } else {
+        workspaceAccess = true
+      }
+      return
+    }
+    const snapshot = await session()
+    const account = snapshot.account
+    if (snapshot.offline || !account || pending || signingOut || restarting) {
+      throw new Error('Sign in to open this workspace')
+    }
+    const key = saasWorkspaceKey(origin(), account)
+    if (decision === 'adopt' || decision === 'separate') {
+      workspace.decide(key, decision === 'adopt')
+      if (decision === 'separate') {
+        workspaceAccess = true
+        return
+      }
+    } else if (decision !== undefined || snapshot.workspace !== 'restart-required') {
+      throw new Error('The workspace is already open')
+    }
+    workspace.activate(key)
+    restartWorkspace()
+  }
+
   ipcMain.on('hermes:saas-account:enabled', event => {
-    event.returnValue = Boolean(process.env.HERMES_SAAS_ORIGIN || process.env.HERMES_DESKTOP_DEV_SERVER)
+    event.returnValue = saasAccountEnabled()
   })
   const actions = {
     account: async () => (await session()).account,
     session,
+    openWorkspace,
     signIn,
     cancel: () => pending?.abort(),
-    signOut: (localOnly: boolean) => signOut(localOnly === true)
+    signOut: async (localOnly: unknown) => {
+      const result = await signOut(localOnly === true)
+      if (workspace?.bootKey && !restarting) {
+        restartWorkspace()
+      }
+      return result
+    }
   }
   for (const [action, handler] of Object.entries(actions)) {
-    ipcMain.handle('hermes:saas-account:' + action, (event, localOnly?: unknown) => {
+    ipcMain.handle('hermes:saas-account:' + action, (event, argument?: unknown) => {
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !ownsWindow(event.sender)) {
         throw new Error('Invalid Hermes account request')
       }
-      return handler(localOnly === true)
+      if (restarting) {
+        throw new Error('Workspace restart is in progress')
+      }
+      return handler(argument)
     })
   }
 }

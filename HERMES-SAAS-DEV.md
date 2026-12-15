@@ -41,7 +41,7 @@
 
 **下一项 M04c · 本机数据归属与换账号**
 
-M04a 与 M04b 已落地。接着按[桌面专项第 2 节](saas/docs/desktop.md)完成 M04c：显式绑定旧 Profile、隔离账号数据与缓存，验证账号切换和切回。阶段 A 的完整验收仍包括旧 Profile 和旧 Nous 状态场景。
+M04c 的旧 Profile 归属、账号切换、缓存隔离和离线恢复已在真实桌面验证。阶段 A 的剩余验收是通过本机 Gateway 从桌面打开旧会话和记忆。按[桌面专项第 2 节](saas/docs/desktop.md)使用已关联的隔离 Hermes Home 继续。
 
 | 阶段 | 任务顺序 | 阶段验收 |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ M04a 与 M04b 已落地。接着按[桌面专项第 2 节](saas/docs/desktop.md)
 | 2026-12-15 | M03 · 已完成 | `saas/api/saas_api/auth/` 提供 SaaS 网页注册、登录、退出、授权和找回。开发库已迁移至 `0003_browser_auth`。桌面设置新增账号入口，Electron 完成回调、加密存储、重启恢复与退出。SaaS 13 项、桌面 26 项测试与类型检查通过。用 Chromium 实测注册、Web 登录退出、PKCE 兑换及 Mailpit 收信重置。隔离 Electron 实测 IPC、浏览器回环、重启恢复与退出。 | 当前 SaaS 账号页由 FastAPI 同源渲染。桌面完整首次启动和旧登录入口替换留在 M04，正式邮件验证和供应商联调按任务书执行。 |
 | 2026-12-15 | M04a · 已完成 | 修复桌面授权表单错误后原地重试、取消和回跳。16 项 SaaS 测试通过，Ruff、桌面类型检查与 Electron 构建通过。隔离 Electron 与 Edge 实测无效邮箱后取消、立即重试、授权兑换和退出。 | 无数据库迁移。后续继续 M04b 统一登录状态及 M04c 旧 Profile 归属。 |
 | 2026-12-15 | M04b · 已完成 | 首次启动与设置共用 `apps/desktop/src/store/saas-account.ts`，自有账号模式关闭旧产品免费层提示及账单查询。桌面 5 个测试文件 82 项通过，类型检查与 Electron 构建通过。隔离 Electron、Edge、PostgreSQL 实测首次登录、取消重试、浏览器回调、重启恢复，以及仅退出本机后重启为未登录。 | 无数据库迁移。开发保留「继续使用本机功能」。发行服务地址需部署配置。M04c 验证旧 Profile 归属、账号切换隔离与旧 Nous 状态，阶段 A 尚未整体验收。 |
+| 2026-12-15 | M04c · 归属与切换已完成，Gateway 待验证 | 复用自有账号授权和 `/auth/me`，新增本地归属记录、按账号隔离 Hermes Home 和 Chromium 分区。Windows 类型检查、Electron 开发构建和桌面 7 个测试文件共 97 项通过。隔离 Electron、Edge 与 PostgreSQL 验证注册授权、旧 Nous 状态、暂不关联、显式关联、在线退出、甲→乙→甲及缓存恢复。在 Electron 主进程注入账号服务网络错误，工作区与缓存仍可访问，恢复后重新核验账号。 | 无数据库迁移。旧 Profile 关联使用原目录。Hermes 持久层从原目录成功读取测试会话和记忆。桌面通过 `getConnection('research')` 连接时 `hermes gateway ensure` 超时，待使用已就绪的 Gateway 验证桌面会话和记忆读取。 |
 
 **2026-12-15 复核**　独立 PostgreSQL 测试库运行 [SaaS API 测试](saas/api/README.md) 13 项通过。[桌面专项第 6 节](saas/docs/desktop.md)所列四个文件 50 项通过，含一项使用模拟 Bridge 的自有账号组件测试，桌面类型检查通过。用后端浏览器测试夹具复现授权表单返回 422 后丢失原流程入口。本次复核范围为后端与桌面自动化，完整桌面流程仍由 M04 验收。
 

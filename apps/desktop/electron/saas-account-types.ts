@@ -4,9 +4,13 @@ export interface SaaSAccount {
   personal_workspace_id: string
 }
 
+export type SaaSWorkspace = 'ready' | 'legacy-available' | 'restart-required'
+
 export interface SaaSSession {
   account: SaaSAccount | null
   needsAuthorization: boolean
+  workspace?: SaaSWorkspace
+  offline?: boolean
 }
 
 export interface SaaSAccountBridge {
@@ -15,5 +19,6 @@ export interface SaaSAccountBridge {
   session: () => Promise<SaaSSession>
   signIn: () => Promise<SaaSAccount>
   cancel: () => Promise<void>
+  openWorkspace: (decision?: 'adopt' | 'separate' | 'guest') => Promise<void>
   signOut: (localOnly?: boolean) => Promise<{ revoked: boolean }>
 }

@@ -8,7 +8,8 @@ const notices = {
   cancelled: '已取消登录。你可以重新发起授权。',
   failed: '登录未完成。请检查授权后重试。',
   offline: '账号服务暂不可用，请检查网络或服务地址后重试。',
-  'local-only': '已退出本机。服务端会话尚未撤销。'
+  'local-only': '已退出本机。服务端会话尚未撤销。',
+  'workspace-failed': '无法打开工作区，请检查账号连接后重试。'
 }
 
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
@@ -76,7 +77,7 @@ export function SaaSAccountStartup({ children }: { children: ReactNode }) {
 }
 
 function Startup({ controller, children }: { controller: Controller; children: ReactNode }) {
-  const { phase, account } = useStore(controller.state)
+  const { phase, account, workspace } = useStore(controller.state)
   const [continueLocal, setContinueLocal] = useState(false)
   useEffect(() => {
     const refresh = () => {
@@ -91,7 +92,7 @@ function Startup({ controller, children }: { controller: Controller; children: R
     }
   }, [controller])
 
-  if (account || continueLocal) {
+  if ((account && (!workspace || workspace === 'ready')) || (!account && continueLocal && phase === 'signed-out')) {
     return children
   }
 
@@ -99,8 +100,34 @@ function Startup({ controller, children }: { controller: Controller; children: R
     <main className="grid min-h-screen place-items-center p-8">
       <div className="w-full max-w-sm space-y-6">
         <AccountControls controller={controller} />
-        {phase !== 'reading' && phase !== 'waiting' && phase !== 'signing-out' && (
-          <Button onClick={() => setContinueLocal(true)} variant="outline">
+        {account && workspace === 'restart-required' && (
+          <Button onClick={() => void controller.openWorkspace()}>打开个人工作区</Button>
+        )}
+        {account && workspace === 'legacy-available' && (
+          <section className="space-y-3">
+            <h2 className="font-semibold">关联本机已有 Profile</h2>
+            <p className="text-sm text-muted-foreground">
+              确认后，此账号将在本机使用旧 Profile、会话和记忆。你也可以保留旧数据，单独开始。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => void controller.openWorkspace('adopt')}>关联并重新打开</Button>
+              <Button onClick={() => void controller.openWorkspace('separate')} variant="outline">
+                暂不关联
+              </Button>
+            </div>
+          </section>
+        )}
+        {phase === 'signed-out' && (
+          <Button
+            onClick={() =>
+              void controller.openWorkspace('guest').then(() => {
+                if (controller.state.get().notice !== 'workspace-failed') {
+                  setContinueLocal(true)
+                }
+              })
+            }
+            variant="outline"
+          >
             继续使用本机功能
           </Button>
         )}

@@ -15,7 +15,8 @@ function bridge() {
     session: vi.fn().mockResolvedValue(signedOut),
     signIn: vi.fn().mockResolvedValue(account),
     signOut: vi.fn().mockResolvedValue({ revoked: true }),
-    cancel: vi.fn().mockResolvedValue(undefined)
+    cancel: vi.fn().mockResolvedValue(undefined),
+    openWorkspace: vi.fn().mockResolvedValue(undefined)
   }
 }
 
@@ -33,6 +34,7 @@ it('uses the same account state at startup and in settings', async () => {
     </SaaSAccountStartup>
   )
   const startup = await screen.findByRole('button', { name: '在浏览器中登录' })
+  native.session.mockResolvedValue({ account, needsAuthorization: false })
   fireEvent.click(startup)
   expect(await screen.findByText(account.email)).toBeTruthy()
   expect(native.signIn).toHaveBeenCalledTimes(1)
@@ -57,6 +59,7 @@ it('restores a session, distinguishes expiry from offline, and single-flights re
   await controller.read()
   expect(controller.state.get()).toMatchObject({ phase: 'reauthorize', account: null })
 
+  native.session.mockResolvedValue({ account, needsAuthorization: false })
   await Promise.all([controller.signIn(), controller.signIn()])
   expect(native.signIn).toHaveBeenCalledTimes(1)
   expect(controller.state.get().account).toEqual(account)
@@ -81,6 +84,7 @@ it('can retry after cancellation and choose local-only logout when offline', asy
   await controller.cancel()
   await attempt
   expect(controller.state.get()).toMatchObject({ phase: 'signed-out', notice: 'cancelled' })
+  native.session.mockResolvedValue({ account, needsAuthorization: false })
   await controller.signIn()
 
   native.signOut.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ revoked: false })
@@ -90,4 +94,18 @@ it('can retry after cancellation and choose local-only logout when offline', asy
   expect(native.signOut).toHaveBeenCalledTimes(2)
   expect(native.signOut).toHaveBeenLastCalledWith(true)
   expect(controller.state.get()).toEqual({ phase: 'signed-out', account: null, notice: 'local-only' })
+})
+
+it('applies a queued logout after an in-flight identity check', async () => {
+  const native = bridge()
+  const controller = createSaaSAccountStore(native)
+  let finishRead!: (value: { account: typeof account; needsAuthorization: boolean }) => void
+  native.session.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+
+  const reading = controller.read()
+  const leaving = controller.signOut()
+  expect(native.signOut).not.toHaveBeenCalled()
+  finishRead({ account, needsAuthorization: false })
+  await Promise.all([reading, leaving])
+  expect(controller.state.get()).toMatchObject({ account: null, phase: 'signed-out' })
 })

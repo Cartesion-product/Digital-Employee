@@ -328,7 +328,7 @@ let relocatedStoresCache: null | { at: number; stores: string[] } = null
 /** Register the Hermes home whose credential stores (and every profile's under
  *  `profiles/<name>/`) preview reads must refuse. Both the given spelling and
  *  its realpath are kept, since callers check the requested and the real path. */
-function setSensitiveHermesHome(hermesHome: null | string | undefined) {
+function setSensitiveHermesHome(hermesHome: null | string | undefined, additionalHome?: string) {
   relocatedStoresCache = null
 
   if (!hermesHome) {
@@ -337,14 +337,8 @@ function setSensitiveHermesHome(hermesHome: null | string | undefined) {
     return
   }
 
-  const homes = [path.resolve(hermesHome)]
-  const real = realpathOrNull(hermesHome)
-
-  if (real) {
-    homes.push(real)
-  }
-
-  hermesHomes = [...new Set(homes)]
+  const roots = additionalHome ? [hermesHome, additionalHome] : [hermesHome]
+  hermesHomes = [...new Set(roots.flatMap(home => [path.resolve(home), realpathOrNull(home) ?? path.resolve(home)]))]
 }
 
 /** The Hermes homes registered with `setSensitiveHermesHome` (given spelling and realpath). */

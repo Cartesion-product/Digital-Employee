@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     account: () => ipcRenderer.invoke('hermes:saas-account:account'),
     signIn: () => ipcRenderer.invoke('hermes:saas-account:signIn'),
     cancel: () => ipcRenderer.invoke('hermes:saas-account:cancel'),
+    openWorkspace: decision => ipcRenderer.invoke('hermes:saas-account:openWorkspace', decision),
     signOut: (localOnly?: boolean) => ipcRenderer.invoke('hermes:saas-account:signOut', localOnly)
   },
 

@@ -1,14 +1,15 @@
 import { atom } from 'nanostores'
 
-import type { SaaSAccount, SaaSAccountBridge } from '../../electron/saas-account-types'
+import type { SaaSAccount, SaaSAccountBridge, SaaSWorkspace } from '../../electron/saas-account-types'
 
 type AccountPhase = 'reading' | 'signed-out' | 'waiting' | 'signed-in' | 'reauthorize' | 'unavailable' | 'signing-out'
-type AccountNotice = 'cancelled' | 'failed' | 'offline' | 'local-only' | null
+type AccountNotice = 'cancelled' | 'failed' | 'offline' | 'local-only' | 'workspace-failed' | null
 
 interface AccountState {
   phase: AccountPhase
   account: SaaSAccount | null
   notice: AccountNotice
+  workspace?: SaaSWorkspace
 }
 
 export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
@@ -41,9 +42,16 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
         const session = await bridge.session()
         const account = session.account
         state.set({
-          phase: account ? 'signed-in' : session.needsAuthorization ? 'reauthorize' : 'signed-out',
+          phase: session.offline
+            ? 'unavailable'
+            : account
+              ? 'signed-in'
+              : session.needsAuthorization
+                ? 'reauthorize'
+                : 'signed-out',
+          ...(session.workspace ? { workspace: session.workspace } : {}),
           account,
-          notice: account ? null : previous.notice
+          notice: session.offline ? 'offline' : account ? null : previous.notice
         })
       } catch {
         reconcile('unavailable', 'offline')
@@ -60,8 +68,14 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
       reconcile('waiting')
 
       try {
-        const account = await bridge.signIn()
-        state.set({ phase: 'signed-in', account, notice: null })
+        await bridge.signIn()
+        const session = await bridge.session()
+        state.set({
+          phase: session.offline ? 'unavailable' : session.account ? 'signed-in' : 'reauthorize',
+          account: session.account,
+          ...(session.workspace ? { workspace: session.workspace } : {}),
+          notice: session.offline ? 'offline' : null
+        })
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
         if (message.includes('saas_account_unavailable')) {
@@ -95,7 +109,20 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
     })
   }
 
-  return { state, read, signIn, cancel, signOut }
+  function openWorkspace(decision?: 'adopt' | 'separate' | 'guest') {
+    return run(async () => {
+      try {
+        await bridge.openWorkspace(decision)
+        if (decision === 'separate') {
+          state.set({ ...state.get(), workspace: 'ready', notice: null })
+        }
+      } catch {
+        state.set({ ...state.get(), notice: 'workspace-failed' })
+      }
+    })
+  }
+
+  return { state, read, signIn, cancel, signOut, openWorkspace }
 }
 
 let controller: ReturnType<typeof createSaaSAccountStore> | undefined

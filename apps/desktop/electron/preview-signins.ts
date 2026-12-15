@@ -541,13 +541,14 @@ export async function dropPreviewSigninsForProfile(
 
 /** main.ts registration: the partition and the record file are owned here; main supplies route + spawn. */
 export function registerPreviewSignins(opts: {
+  sessionForPartition?: (partition: string) => Electron.Session
   userData: string
   resolveRoute: PreviewSigninsDeps['resolveRoute']
   exportSignins: PreviewSigninsDeps['exportSignins']
   log: PreviewSigninsDeps['log']
 }): void {
   registerPreviewSigninsIpc(ipcMain, {
-    session: (profile: string) => session.fromPartition(previewPartitionForProfile(profile)),
+    session: (profile: string) => (opts.sessionForPartition ?? session.fromPartition)(previewPartitionForProfile(profile)),
     store: new PreviewSigninsRecord(path.join(opts.userData, PREVIEW_SIGNINS_RECORD_FILE)),
     resolveRoute: opts.resolveRoute,
     exportSignins: opts.exportSignins,
