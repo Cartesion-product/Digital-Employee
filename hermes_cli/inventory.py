@@ -227,6 +227,9 @@ def build_model_options_payload(
 
     ``picker_usage=True`` is the open picker's separate usage read for ``fetch_mode: on_demand``
     providers only; it builds no catalog."""
+    from gateway.saas_models import options as desktop_options
+    if managed := desktop_options(ctx.current_model):
+        return managed
     if picker_usage:
         from hermes_cli.model_picker_usage import on_demand_usage_payload
         return on_demand_usage_payload()

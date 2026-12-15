@@ -118,6 +118,8 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 5. 计费、模型与支付 · M14 至 M21
 
+**2026-12-15 临时开发接入**　`saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。通过认证的 `GET /api/v1/models` 取上游目录和服务端许可清单的交集，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。仅用于本地联调，尚未实现积分预占、限额和结算，勿对公网开放。
+
 | 业务 | 数据关系与唯一性 | 建议入口 |
 | --- | --- | --- |
 | 账户 | `credit_accounts` 归个人空间或企业，两种归属互斥且各自唯一。`credit_lots` 保存来源、批次和有效期，`ledger_entries` 保存追加式流水 | `GET /credits/balance`、`GET /credits/entries`，按已校验空间读取 |

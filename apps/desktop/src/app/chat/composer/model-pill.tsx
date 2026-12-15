@@ -15,9 +15,14 @@ import { HOVERABLE_TIP_DELAY_MS, Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { contextBudgetLabel, contextPickBase } from '@/lib/context-variant'
 import { ChevronDown } from '@/lib/icons'
+import { requestModelOptions } from '@/lib/model-options'
 import { formatModelPillLabel, providerDisplayName } from '@/lib/model-status-label'
+import { queryClient } from '@/lib/query-client'
+import { productSaaSAccountEnabled } from '@/lib/saas-brand'
 import { cn } from '@/lib/utils'
-import { $currentModelSource, setModelPickerOpen } from '@/store/session'
+import { $gateway } from '@/store/gateway'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
+import { $currentModelSource, $gatewayState, setModelPickerOpen } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { useComposerModelPillLabel } from './contrib'
@@ -33,6 +38,33 @@ import type { ChatBarState } from './types'
 // truncates when the row is genuinely out of room (#49340) — not at an
 // arbitrary 160px.
 const UNKNOWN_TIER = atom('')
+
+// A blank draft has no session.info yet. Display the server selection without
+// persisting a manual pick or overwriting a live session that arrived meanwhile.
+function useManagedDefaultModel(empty: boolean) {
+  const space = useStore($saasProfileScope)
+  const gateway = useStore($gateway)
+  const connected = useStore($gatewayState) === 'open'
+  const [catalog, setCatalog] = useState<{ space: typeof space; model: string } | null>(null)
+
+  useEffect(() => {
+    if (!empty || !gateway || !connected || !productSaaSAccountEnabled()) {return}
+    let active = true
+    void queryClient.fetchQuery({
+      queryKey: ['model-options', 'saas-default', space],
+      queryFn: () => requestModelOptions({ gateway, profile: 'default' }),
+      staleTime: 60_000
+    }).then(options => {
+      if (active && options.providers.some(row => row.source === 'saas')) {
+        setCatalog({ space, model: options.model ?? '' })
+      }
+    }).catch(() => undefined)
+
+    return () => { active = false }
+  }, [connected, empty, gateway, space])
+
+  return catalog && catalog.space === space ? catalog.model : ''
+}
 
 const PILL = cn(
   'h-(--composer-control-size) min-w-0 shrink gap-1 rounded-md px-2 text-xs font-normal',
@@ -65,7 +97,9 @@ export function ModelPill({
   // to the live SessionView atoms so a mid-flight session.info still paints.
   const viewModel = useStore(view.$model)
   const viewProvider = useStore(view.$provider)
-  const currentModel = model.model || viewModel
+  const selected = model.model || viewModel
+  const defaultModel = useManagedDefaultModel(!selected && view.kind === 'primary')
+  const currentModel = selected || defaultModel
   const currentProvider = model.provider || viewProvider
   const fastMode = useStore(view.$fast)
   const serviceTier = useStore(view.$serviceTier ?? UNKNOWN_TIER)

@@ -11,6 +11,7 @@ import type {
   SaaSAccount, SaaSAccountContext, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
   SaaSStartedTask, SaaSTaskOwner
 } from './saas-account-types'
+import { startModelBridge, taskKey } from './saas-model'
 import { createSaaSSpaceController, createSaaSSpaceStorage, selectionFrom } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
@@ -322,6 +323,18 @@ export function registerSaaSAccount(
   workspace = workspaceStorage
   let restarting = false
 
+  if (workspaceStorage?.bootKey && process.env.HERMES_SAAS_MODELS === '1') {
+    startModelBridge(workspaceStorage.scope, origin(), async () => {
+      const snapshot = await session()
+      const active = readTokens()
+      if (!active || !snapshot.account || snapshot.offline || snapshot.workspace !== 'ready' ||
+          signingOut || restarting || snapshot.account.id !== active.account?.id) {
+        throw new Error('Workspace unavailable')
+      }
+      return bearer(active.tokens).Authorization
+    })
+  }
+
   function restartWorkspace() {
     restarting = true
     workspaceAccess = false
@@ -424,8 +437,7 @@ export function registerSaaSAccount(
         (record.connectionId !== null && (typeof record.connectionId !== 'string' || record.connectionId.length > 256))) {
       throw new Error('Invalid session task binding')
     }
-    const key = createHash('sha256').update(JSON.stringify([record.connectionId, record.profile, record.sessionId]))
-      .digest('hex')
+    const key = taskKey(record.connectionId, record.profile, record.sessionId)
     const file = path.join(workspaceStorage.scope, 'saas-tasks', key + '.json')
     let previous: SaaSSessionTask | undefined
     try {

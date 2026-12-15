@@ -500,6 +500,21 @@ function renderMenu(current: Partial<ModelMenuController['current']> = {}, host:
 // the kanban board would end up disagreeing about what "my models" means —
 // which is exactly the drift extracting this component was meant to prevent.
 describe('the catalog owns model curation', () => {
+  it('renders only the managed catalog in account mode', async () => {
+    vi.stubGlobal('hermesDesktop', { ...window.hermesDesktop, saasAccount: { enabled: true } })
+    try {
+      getGlobalModelOptions.mockResolvedValue({
+        providers: [{ name: '阿里云百炼', slug: 'custom', models: ['deepseek-v4.1-flash'] }]
+      })
+      renderMenu()
+      await screen.findByText('阿里云百炼')
+      expect(screen.queryByText(/Add custom model/i)).toBeNull()
+      expect(screen.queryByText(/Edit models/i)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('honours the stored Edit Models shortlist', async () => {
     setVisibleModels(new Set([modelVisibilityKey('google', 'gemini-2.5-flash')]))
 

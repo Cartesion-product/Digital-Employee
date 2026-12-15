@@ -16,6 +16,7 @@ from .auth.service import AuthService
 from .auth.routes import auth_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
+from .inference import inference_routes
 from .organizations.invitations import Invitations
 from .organizations.enterprise import enterprise_routes
 from .organizations.enterprise_members import member_routes
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     app.include_router(enterprise_routes(auth))
     app.include_router(member_routes(auth, invitations))
     app.include_router(task_routes(auth))
+    app.include_router(inference_routes(auth))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:

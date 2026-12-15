@@ -57,6 +57,7 @@ import {
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
 import { accountResetMs, formatReset, modelResetMs } from '@/lib/provider-limit'
 import { reasoningEffortLabel } from '@/lib/reasoning-effort'
+import { productSaaSAccountEnabled } from '@/lib/saas-brand'
 import { foldIncludes, normalize } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { $customModels, addCustomModel, customModelCandidate } from '@/store/custom-models'
@@ -380,8 +381,9 @@ export function ModelCatalogMenu({
   // Local-runtime management (status polling, download rows) stays behind the
   // --local launch flag; selecting already-advertised models uses
   // localModelsSelectable() below.
-  const localModelsEnabled = $localModelsEnabled.get()
-  const localModelsShown = localModelsSelectable()
+  const managed = productSaaSAccountEnabled()
+  const localModelsEnabled = !managed && $localModelsEnabled.get()
+  const localModelsShown = !managed && localModelsSelectable()
 
   // Live load state for the managed local server: which model is loading
   // into memory right now, with a REAL percent (per-tensor callback relayed
@@ -408,7 +410,9 @@ export function ModelCatalogMenu({
   const providers = usePickerUsage(modelOptions.data?.providers, { gateway, ownerConnectionId, profile, request, sessionId })
 
   // MoA presets arrive as the virtual `moa` provider row and list like any other provider.
-  const pickerProviders = usePickerProviders({ customModels, includeMoa, localModelsShown, providers })
+  const pickerProviders = usePickerProviders({
+    customModels: managed ? [] : customModels, includeMoa: !managed && includeMoa, localModelsShown, providers
+  })
   const { changeFilterState, filterState, pickerCopy, pickerOpenId, searchRef, trackSelection } = useModelPickerFilterState(portal, search, pickerProviders.length, Boolean(providers))
 
   const current = controller.current
@@ -488,7 +492,7 @@ export function ModelCatalogMenu({
   // the query still matches catalog rows the section stays out of the way
   // unless the user asked for it via "Add custom model…".
   const customSlug =
-    slugEntry || !hasList ? customModelCandidate(search, pickerProviders) : null
+    !managed && (slugEntry || !hasList) ? customModelCandidate(search, pickerProviders) : null
 
   const customProviders = useCustomSlugProviders({ currentProvider: current.provider, customSlug, providers: displayedProviders })
 
@@ -740,7 +744,7 @@ export function ModelCatalogMenu({
 
   return (
     <>
-      {header}
+      {!managed && header}
       <ModelPickerHeaderControls
         copy={pickerCopy}
         onFilterStateChange={changeFilterState}
@@ -901,14 +905,16 @@ export function ModelCatalogMenu({
         </div>
       ) : null}
 
-      <ModelCatalogFooter
-        addCustomModelAction={copyPicker.addCustomModelAction}
-        editModels={copy.editModels}
-        footer={footer}
-        onAddCustomModel={addCustomModelEntry}
-        onEditModels={() => setModelVisibilityOpen(true)}
-        slugEntry={slugEntry}
-      />
+      {managed ? footer : (
+        <ModelCatalogFooter
+          addCustomModelAction={copyPicker.addCustomModelAction}
+          editModels={copy.editModels}
+          footer={footer}
+          onAddCustomModel={addCustomModelEntry}
+          onEditModels={() => setModelVisibilityOpen(true)}
+          slugEntry={slugEntry}
+        />
+      )}
     </>
   )
 }

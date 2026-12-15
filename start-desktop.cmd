@@ -13,6 +13,17 @@ set "HERMES_HOME=%DE_DEV%\tenant-dev-home"
 set "HERMES_DESKTOP_USER_DATA_DIR=%DE_DEV%\tenant-dev-electron"
 set "ELECTRON_OVERRIDE_DIST_PATH=%DE_TOOLS%\electron-verified"
 
+rem Keep an explicit service origin intact. The managed development instance
+rem uses a separate account directory so 8010 logins and profiles stay intact.
+if not defined HERMES_SAAS_ORIGIN if exist "saas\api\.env.local" (
+    powershell.exe -NoProfile -File "%~dp0scripts\start-zeroth-api.ps1"
+    if errorlevel 1 exit /b 1
+    set "HERMES_SAAS_ORIGIN=http://127.0.0.1:8012"
+    set "HERMES_SAAS_MODELS=1"
+    set "HERMES_DESKTOP_USER_DATA_DIR=%DE_DEV%\tenant-dev-electron-8012"
+    set "HERMES_HOME=%DE_DEV%\tenant-dev-home-8012"
+)
+
 if not exist "apps\desktop\node_modules\electron\index.js" (
     pnpm.exe install --frozen-lockfile --trust-lockfile || exit /b 1
 )

@@ -305,6 +305,12 @@ class GatewayTurnPrepareMixin:
         set_pending_primary_auth_failure(None)
         policy = policy_for_source(self, source) if source is not None else None
         if policy is not None:
+            # Only a locally authorized session can use a desktop task. In this
+            # mode failure must never fall back to a profile's own credentials.
+            if os.getenv("HERMES_SAAS_MODEL_BRIDGE"):
+                from gateway.saas_models import runtime
+                from gateway.session_authorities import active_authority
+                return runtime(source.chat_id, policy.current_model(active_authority(self)))
             return _resolve_policy_agent_runtime(self, policy, fallback=fallback, record_notice=record_notice)
         skey = self._resolve_session_key_or_none(source, session_key)
         model = _resolve_gateway_model(user_config)
