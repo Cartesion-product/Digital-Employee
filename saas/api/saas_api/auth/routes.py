@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import Engine
+from .desktop import DesktopExchange, DesktopFlow
 
 from ..errors import ApiError
 from .limits import allow_attempt
@@ -27,9 +27,14 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def auth_routes(engine: Engine) -> APIRouter:
+def login_limit(auth: AuthService, request: Request, email: str) -> None:
+    ip = client_ip(request)
+    allow_attempt(auth.sessions, (f"login:ip:{ip}", 30), (f"login:account-ip:{ip}:{email}", 5),
+                  (f"login:account:{email}", 20))
+
+
+def auth_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
     router = APIRouter(prefix="/auth", tags=["authentication"])
-    auth = AuthService(engine)
 
     @router.post("/register", status_code=201)
     def register(registration: Registration, request: Request) -> Account:
@@ -38,13 +43,7 @@ def auth_routes(engine: Engine) -> APIRouter:
 
     @router.post("/login")
     def login(credentials: Credentials, request: Request, response: Response) -> SessionTokens:
-        ip = client_ip(request)
-        allow_attempt(
-            auth.sessions,
-            (f"login:ip:{ip}", 30),
-            (f"login:account-ip:{ip}:{credentials.email}", 5),
-            (f"login:account:{credentials.email}", 20),
-        )
+        login_limit(auth, request, credentials.email)
         response.headers["Cache-Control"] = "no-store"
         return auth.login(credentials)
 
@@ -61,5 +60,11 @@ def auth_routes(engine: Engine) -> APIRouter:
     @router.post("/logout", status_code=204, response_class=Response)
     def logout(token: Annotated[str, Depends(access_token)]) -> None:
         auth.logout(token)
+
+    @router.post("/desktop/token")
+    def exchange(body: DesktopExchange, request: Request, response: Response) -> SessionTokens:
+        allow_attempt(auth.sessions, (f"exchange:ip:{client_ip(request)}", 30))
+        response.headers["Cache-Control"] = "no-store"
+        return desktop.exchange(body)
 
     return router

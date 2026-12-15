@@ -1,0 +1,209 @@
+"""Same-origin account forms for browsers."""
+
+from html import escape
+from pathlib import Path
+from secrets import compare_digest, token_urlsafe
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from pydantic import BaseModel, ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from ..errors import ApiError
+from .desktop import DesktopFlow, validate_request
+from .limits import allow_attempt
+from .recovery import Recovery, RecoveryMail
+from .routes import client_ip, login_limit
+from .schemas import Credentials, RecoveryRequest, Registration, ResetRequest
+from .service import AuthService
+
+BROWSER_COOKIE = "hermes_browser"
+SESSION_COOKIE = "hermes_web"
+HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+}
+
+
+def field(name: str, label: str, kind: str = "text", value: str = "", autocomplete: str = "") -> str:
+    hidden = kind == "hidden"
+    control = (
+        f'<input name="{name}" type="{kind}" value="{escape(value, quote=True)}"'
+        + (f' autocomplete="{autocomplete}" required' if not hidden else "")
+        + ">"
+    )
+    return control if hidden else f"<label>{label}{control}</label>"
+
+
+def form(action: str, csrf: str, fields: str, label: str) -> str:
+    return (
+        f'<form action="{action}" method="post">'
+        + field("csrf", "", "hidden", csrf)
+        + fields + f"<button type=\"submit\">{label}</button></form>"
+    )
+
+
+def page(title: str, content: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{title} · Hermes</title><link rel="stylesheet" href="/account/style.css">'
+        f'</head><body><main><a class="brand" href="/account">Hermes</a><h1>{title}</h1>'
+        f'{content}</main></body></html>',
+        status_code=status, headers=HEADERS,
+    )
+
+
+def browser_cookie(response: HTMLResponse, request: Request, value: str) -> None:
+    response.set_cookie(BROWSER_COOKIE, value, httponly=True, secure=request.url.scheme == "https",
+                        samesite="lax", max_age=900)
+
+
+def problem(exc: ApiError) -> HTMLResponse:
+    response = page("请求未完成", f"<p>{escape(exc.message)}</p><a href=\"/account/login\">返回登录</a>", exc.status)
+    response.headers.update(exc.headers or {})
+    return response
+
+
+async def posted(request: Request) -> dict[str, str]:
+    async with request.form(max_fields=5) as data:
+        body = dict(data)
+    if not all(isinstance(value, str) for value in body.values()):
+        raise ApiError(400, "invalid_browser_request", "请重新打开表单后再试。")
+    cookie = request.cookies.get(BROWSER_COOKIE, "")
+    if not cookie or not compare_digest(body.pop("csrf", "").encode(), cookie.encode()):
+        raise ApiError(403, "invalid_browser_request", "请重新打开表单后再试。")
+    return body
+
+
+def parsed(model: type[BaseModel], values: dict[str, str]):
+    try:
+        return model.model_validate(values)
+    except ValidationError:
+        raise ApiError(422, "invalid_request", "请检查邮箱、密码或链接后重试。") from None
+
+
+def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
+    router = APIRouter(include_in_schema=False)
+    recovery = Recovery(auth, RecoveryMail.from_env())
+
+    def show(request: Request, title: str, action: str, inputs: str, button: str, links: str = "") -> HTMLResponse:
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        response = page(title, form(action, csrf, inputs, button) + links)
+        browser_cookie(response, request, csrf)
+        return response
+
+    email = field("email", "邮箱", "email", autocomplete="email")
+    password = field("password", "密码", "password", autocomplete="current-password")
+    new_password = field("password", "新密码（至少 12 个字符）", "password", autocomplete="new-password")
+
+    @router.get("/account/style.css")
+    def account_style():
+        return FileResponse(Path(__file__).with_name("style.css"), media_type="text/css")
+
+    @router.get("/account")
+    def account(request: Request):
+        try:
+            account = auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+        except ApiError:
+            return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
+        return show(request, "你的账号", "/account/logout", f"<p>{escape(account.email)}</p>", "退出登录")
+
+    @router.get("/account/login")
+    def login_page(request: Request):
+        return show(request, "登录", "/account/login", email + password, "登录",
+                    '<nav><a href="/account/register">注册</a><a href="/account/recover">忘记密码</a></nav>')
+
+    @router.get("/account/register")
+    def register_page(request: Request):
+        return show(request, "注册", "/account/register", email + new_password, "创建账号",
+                    '<nav><a href="/account/login">已有账号</a></nav>')
+
+    @router.get("/account/recover")
+    def recovery_page(request: Request):
+        return show(request, "找回密码", "/account/recover", email, "发送重置链接")
+
+    @router.get("/account/reset")
+    def reset_page(request: Request, token: str):
+        parsed(ResetRequest, {"token": token, "password": "placeholder password"})
+        return show(request, "重置密码", "/account/reset", field("token", "", "hidden", token) + new_password, "更新密码")
+
+    @router.get("/oauth/authorize")
+    def authorize(request: Request, client_id: str, redirect_uri: str, state: str,
+                  code_challenge: str, code_challenge_method: str):
+        validate_request(client_id, redirect_uri, state, code_challenge, code_challenge_method)
+        allow_attempt(auth.sessions, (f"authorize:ip:{client_ip(request)}", 30))
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        flow = desktop.begin(redirect_uri, state, code_challenge, csrf)
+        action = f"/oauth/authorize/{flow}"
+        response = page("授权桌面客户端", form(action, csrf, email + password, "登录并授权")
+                        + form(action + "/cancel", csrf, "", "取消")
+                        + '<nav><a href="/account/register" target="_blank" rel="noopener">创建账号</a>'
+                        '<a href="/account/recover" target="_blank" rel="noopener">忘记密码</a></nav>')
+        browser_cookie(response, request, csrf)
+        return response
+
+    def submit(request: Request, operation: str, values: dict[str, str]):
+        try:
+            if operation == "login":
+                credentials = parsed(Credentials, values)
+                login_limit(auth, request, credentials.email)
+                tokens = auth.login(credentials, client="web")
+                response = RedirectResponse("/account", status_code=303, headers=HEADERS)
+                response.set_cookie(SESSION_COOKIE, tokens.access_token, httponly=True,
+                                    secure=request.url.scheme == "https", samesite="lax", max_age=900)
+                return response
+            if operation == "register":
+                allow_attempt(auth.sessions, (f"register:ip:{client_ip(request)}", 15))
+                auth.register(parsed(Registration, values))
+                return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
+            if operation == "logout":
+                token = request.cookies.get(SESSION_COOKIE, "")
+                auth.logout(token, client="web")
+                response = page("已退出", '<a href="/account/login">重新登录</a>')
+                response.delete_cookie(SESSION_COOKIE)
+                return response
+            if operation == "recover":
+                email_address = parsed(RecoveryRequest, values).email
+                allow_attempt(auth.sessions, (f"recovery:ip:{client_ip(request)}", 12),
+                              (f"recovery:account:{email_address}", 3))
+                recovery.request_reset(email_address)
+                return page("请查收邮件", "<p>如果这个邮箱已注册，我们会发送密码重置链接。</p>")
+            if operation == "reset":
+                allow_attempt(auth.sessions, (f"reset:ip:{client_ip(request)}", 15))
+                reset = parsed(ResetRequest, values)
+                recovery.apply_reset(reset.token, reset.password)
+                return page("密码已更新", '<a href="/account/login">使用新密码登录</a>')
+            raise ApiError(404, "not_found", "页面不存在")
+        except ApiError as exc:
+            return problem(exc)
+
+    @router.post("/account/{operation}")
+    async def submit_form(request: Request, operation: str):
+        try:
+            return await run_in_threadpool(submit, request, operation, await posted(request))
+        except ApiError as exc:
+            return problem(exc)
+
+    def deliver(request: Request, flow: UUID, values: dict[str, str], cancel: bool):
+        credentials = None if cancel else parsed(Credentials, values)
+        if credentials is not None:
+            login_limit(auth, request, credentials.email)
+        callback = desktop.finish(flow, request.cookies[BROWSER_COOKIE], credentials)
+        title = "授权已取消" if cancel else "授权完成"
+        return page(title, f'<p>返回 Hermes 桌面客户端以结束此流程。</p>'
+                    f'<a class="button" href="{escape(callback, quote=True)}">返回桌面客户端</a>')
+
+    @router.post("/oauth/authorize/{flow}")
+    @router.post("/oauth/authorize/{flow}/cancel", name="cancel_desktop_authorization")
+    async def complete_authorize(request: Request, flow: UUID):
+        try:
+            return await run_in_threadpool(
+                deliver, request, flow, await posted(request), request.url.path.endswith("/cancel")
+            )
+        except ApiError as exc:
+            return problem(exc)
+
+    return router

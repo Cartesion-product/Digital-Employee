@@ -31,6 +31,13 @@ const localSkin = ipcRenderer.sendSync('hermes:skin:local')
 const uiPreferencesSnapshot = ipcRenderer.sendSync('hermes:ui-preferences:snapshot')
 
 contextBridge.exposeInMainWorld('hermesDesktop', {
+  saasAccount: {
+    account: () => ipcRenderer.invoke('hermes:saas-account:account'),
+    signIn: () => ipcRenderer.invoke('hermes:saas-account:signIn'),
+    cancel: () => ipcRenderer.invoke('hermes:saas-account:cancel'),
+    signOut: () => ipcRenderer.invoke('hermes:saas-account:signOut')
+  },
+
   glassSupported: translucencySupport?.glass === true,
   translucencySupported: translucencySupport?.translucency === true,
   // Launch-flag fact: the app was started with --local, so the renderer may

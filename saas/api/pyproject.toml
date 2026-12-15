@@ -7,6 +7,7 @@ dependencies = [
     "argon2-cffi>=25,<26",
     "email-validator>=2.3,<3",
     "fastapi>=0.133,<1",
+    "python-multipart>=0.0.32,<0.1",
     "psycopg[binary]>=3.3,<4",
     "sqlalchemy>=2.0,<2.1",
     "uvicorn>=0.41,<1",

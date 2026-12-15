@@ -46,7 +46,7 @@ def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
         command.upgrade(config, "head")
         command.check(config)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0002_auth"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0003_browser_auth"
             assert connection.scalar(text("SELECT id FROM users")) == user_id
 
         response = client.get("/health/ready")
@@ -57,7 +57,7 @@ def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
             connection.execute(text("UPDATE alembic_version SET version_num = '0001_user_ids'"))
         assert_not_ready(client)
         with engine.begin() as connection:
-            connection.execute(text("UPDATE alembic_version SET version_num = '0002_auth'"))
+            connection.execute(text("UPDATE alembic_version SET version_num = '0003_browser_auth'"))
         assert client.get("/health/ready").status_code == 200
 
 

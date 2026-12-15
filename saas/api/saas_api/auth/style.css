@@ -1,0 +1,25 @@
+:root {
+  color-scheme: light dark;
+  font-family: Inter, system-ui, sans-serif;
+  background: Canvas;
+  color: CanvasText;
+}
+body { margin: 0; padding: 12vh 1.5rem 2rem; }
+main { max-width: 27rem; margin: auto; }
+h1 { font-size: 2rem; line-height: 1.15; margin: 1.25rem 0; }
+a { color: LinkText; }
+.brand { font-size: 1.125rem; font-weight: 700; color: inherit; text-decoration: none; }
+form, label { display: grid; gap: .5rem; }
+form { gap: 1rem; margin: 1rem 0; }
+input, button, .button {
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: .55rem .8rem;
+  border-radius: .5rem;
+  font: inherit;
+}
+input { width: 100%; border: 1px solid GrayText; background: Field; color: FieldText; }
+button, .button { border: 0; background: CanvasText; color: Canvas; cursor: pointer; }
+.button { display: inline-flex; align-items: center; text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }

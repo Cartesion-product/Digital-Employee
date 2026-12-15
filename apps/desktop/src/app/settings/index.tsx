@@ -80,6 +80,7 @@ import { SettingsBreadcrumbContext } from './primitives'
 import { PROVIDER_VIEWS, ProvidersSettings, type ProviderView } from './providers-settings'
 import { redesignSettingsLabels, settingsNavigationPresentation } from './redesign-navigation'
 import { redesignNavigationCopy } from './redesign-navigation-copy'
+import { SaaSAccountSettings } from './saas-account-settings'
 import { SessionsSettings } from './sessions-settings'
 import { SettingsHome } from './settings-home'
 import { SettingsSubpageHeader } from './subpage-navigation'
@@ -801,7 +802,10 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   ) : activeView === 'keys' ? (
     <KeysSettings onViewChange={openKeysView} view={keysView} />
   ) : activeView === 'billing' ? (
-    <BillingSettings />
+    <>
+      <SaaSAccountSettings />
+      <BillingSettings />
+    </>
   ) : RedesignSettingsPage ? (
     <RedesignSettingsPage />
   ) : activeView === 'web-access' ? (

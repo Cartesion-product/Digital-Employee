@@ -576,6 +576,7 @@ import { loadRendererLoadErrorPage } from './renderer-load-error-page'
 import { attachRendererConsoleCapture, formatRendererBoundaryReport } from './renderer-log'
 import { fetchRosterSourceData } from './roster-source-fetch'
 import { rosterSourceStatus } from './roster-source-status'
+import { registerSaaSAccount } from './saas-account'
 import { registerSaveDialogIpc } from './save-text-file'
 import {
   classifyStoredSecret,
@@ -1215,6 +1216,8 @@ if (IS_WINDOWS || process.platform === 'linux') {
     }
   })
 }
+
+registerSaaSAccount(sender => mainWindow?.webContents === sender)
 
 ipcMain.handle('hermes:get-remote-display-reason', () => REMOTE_DISPLAY_REASON)
 ipcMain.handle('hermes:embed-host:origin', () => embedHostOrigin())

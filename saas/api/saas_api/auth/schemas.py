@@ -11,9 +11,8 @@ Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]
 Password = Annotated[SecretStr, Field(min_length=1, max_length=256)]
 
 
-class Credentials(BaseModel):
+class RecoveryRequest(BaseModel):
     email: Annotated[str, Field(max_length=320)]
-    password: Password
 
     @field_validator("email")
     @classmethod
@@ -23,6 +22,10 @@ class Credentials(BaseModel):
         except EmailNotValidError:
             raise ValueError("Enter a valid email address.") from None
         return email.lower()
+
+
+class Credentials(RecoveryRequest):
+    password: Password
 
 
 class Registration(Credentials):
@@ -45,3 +48,8 @@ class SessionTokens(BaseModel):
     refresh_token: str
     access_expires_at: datetime
     session_expires_at: datetime
+
+
+class ResetRequest(BaseModel):
+    token: Token
+    password: Annotated[SecretStr, Field(min_length=12, max_length=256)]

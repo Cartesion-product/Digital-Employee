@@ -9,6 +9,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from .auth.browser import browser_routes
+from .auth.desktop import DesktopFlow
+from .auth.service import AuthService
 from .auth.routes import auth_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
@@ -21,7 +24,10 @@ def create_app() -> FastAPI:
     required_heads = frozenset(migrations.get_heads())
     app = FastAPI(title="Hermes SaaS API")
     register_request_handling(app)
-    app.include_router(auth_routes(database_engine(url)))
+    auth = AuthService(database_engine(url))
+    desktop = DesktopFlow(auth)
+    app.include_router(auth_routes(auth, desktop))
+    app.include_router(browser_routes(auth, desktop))
 
     @app.get("/health/live")
     def live() -> dict[str, str]:

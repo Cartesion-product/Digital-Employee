@@ -15,7 +15,7 @@ uv sync --locked --python 3.14
 docker compose up -d --wait postgres
 uv run --locked --env-file .env alembic upgrade head
 uv run --locked --env-file .env alembic current
-uv run --locked --env-file .env uvicorn saas_api.app:create_app --factory --host 127.0.0.1 --port 8010
+uv run --locked --env-file .env uvicorn saas_api.app:create_app --factory --host 127.0.0.1 --port 8010 --no-access-log
 ```
 
 若 Python 3.14 需要用绝对路径指定，把上面的 `--python 3.14` 换成
@@ -32,13 +32,13 @@ curl.exe -i http://127.0.0.1:8010/health/ready
 
 `/health/live` 检查 HTTP 进程是否响应。`/health/ready` 实时检查数据库和当前 Alembic
 迁移标记，连接失败或版本不符时返回 503。响应的 `X-Request-ID` 可用于关联一次请求，
-错误响应也包含同一个 `request_id`。当前迁移为 `0002_auth`，在 `0001_user_ids` 的用户标识表上新增邮箱凭据、
+错误响应也包含同一个 `request_id`。当前迁移为 `0003_browser_auth`。`0002_auth` 在用户标识表基础上新增邮箱凭据、
 个人空间和会话。已有用户标识会保留。升级前已存在且没有邮箱凭据的标识不可登录。
 
 ## 账号与会话 API
 
 以下接口使用 JSON。认证成功返回的访问和刷新令牌只在响应中交给客户端，数据库保存摘要。
-邮箱校验格式并统一大小写，邮件验证与找回入口在 M03 接入。
+邮箱校验格式并统一大小写。密码找回使用后文配置的 SMTP 中继。正式对外开放前需验证注册邮箱所有权。
 
 | 方法与路径 | 请求 | 成功响应 |
 | --- | --- | --- |
@@ -55,6 +55,22 @@ curl.exe -i http://127.0.0.1:8010/health/ready
 `error.code` 区分 `invalid_credentials`、`access_expired`、`session_expired`、
 `session_revoked`、`refresh_replayed` 与 `rate_limited`。限流返回 429 和
 `Retry-After`，登录计数按来源 IP、账号和两者组合生效，窗口为一分钟。
+
+## SaaS 网页与桌面授权
+
+API 启动后打开 http://127.0.0.1:8010/account/login。注册、登录、退出和找回密码页面由同一 FastAPI 进程提供。Web 登录使用 HttpOnly 会话 Cookie，桌面登录使用单独的 PKCE 会话。
+
+桌面开发版打开「设置 → 账单」里的「数字员工账号」，选择「在浏览器中登录」。在浏览器完成授权后，点「返回桌面客户端」。本地默认连接 `http://127.0.0.1:8010`，部署时在 Electron 进程中设置 `HERMES_SAAS_ORIGIN` 为服务的 HTTPS 源地址。本机系统安全存储加密桌面令牌。
+
+桌面协议使用 `client_id=hermes-desktop`、`S256` 和随机端口的 `http://127.0.0.1:<port>/auth/callback`。客户端验证回调 `state`，向 `POST /auth/desktop/token` 提交 `client_id`、`redirect_uri`、`code` 和 `code_verifier`。授权码可用 2 分钟，仅可成功兑换一次。
+
+本地测试找回密码时，启动邮件箱并在 `.env` 中启用样例的 `SAAS_SMTP_*` 和 `SAAS_PUBLIC_ORIGIN`，然后重启 API。
+
+```powershell
+docker compose --profile mail up -d mailpit
+```
+
+邮件可在 http://127.0.0.1:8025 查看。重置凭据有效 30 分钟，仅能使用一次。重置成功会撤销已有登录和未兑换的授权码。部署时请避免在反向代理访问日志中保存重置链接的查询参数。
 
 ## 测试与收尾
 
