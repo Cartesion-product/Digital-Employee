@@ -25,6 +25,7 @@ ICONS = {
     "skills": "M3 5l5-2 8 2 5-2v16l-5 2-8-2-5 2zM8 3v16M16 5v16",
     "connectors": "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
     "agents": "M4 6h16v14H4zM12 2v4M2 11v4m20-4v4M8 11v2m8-2v2M9 17h6",
+    "releases": "M12 3v12m-5-5 5 5 5-5M4 14v6h16v-6",
     "models": "M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5",
     "tenants": "M3 21h18M5 21V4h10v17M15 9h4v12M9 8h2m-2 4h2m-2 4h2",
     "users": "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 3 0 7m1 4q5 1 5 6",
@@ -47,6 +48,7 @@ ENTERPRISE = {
     "skills": ("技能库", "skills"),
     "connectors": ("MCP 连接", "connectors"),
     "agents": ("助手模板", "agents"),
+    "releases": ("发布记录", "releases"),
 }
 
 
@@ -127,7 +129,7 @@ def shell(
     root = f"/enterprise/{tenant_id}" if tenant_id else "/ops"
     area = "企业管理" if tenant_id else "平台运营"
     groups = (
-        {"组织管理": ("departments", "members", "invitations"), "模型与资源": ("models", "skills", "connectors", "agents")}
+        {"组织管理": ("departments", "members", "invitations"), "模型与资源": ("models", "skills", "connectors", "agents", "releases")}
         if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "audit")}
     )
     if status == 403:
@@ -155,11 +157,13 @@ def account_page(email: str, context: AccountContext, logout: str) -> HTMLRespon
         spaces += f'<p>{escape(member.tenant_name)} · {role}{status}</p>'
         if departments:
             spaces += f'<p class="quiet">所属部门　{departments}</p>'
+        if "catalog.read" in member.permissions:
+            spaces += f'<p><a href="/catalog/{member.tenant_id}">部门助手目录 →</a></p>'
         if "tenant.departments.manage" in member.permissions:
             root = f"/enterprise/{member.tenant_id}"
             navigation += menu(ENTERPRISE, root, "", {
                 "企业管理": ("departments", "members", "invitations"),
-                "模型与资源": ("models", "skills", "connectors", "agents"),
+                "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
             })
             shortcuts += f'<a class="button" href="{root}">{icon("departments")}企业管理</a>'
     content = (

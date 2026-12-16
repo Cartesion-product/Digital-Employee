@@ -15,6 +15,7 @@ from ..errors import ApiError
 from .console import ENTERPRISE, shell
 from .definitions import Kind
 from .enterprise import ENTERPRISE_ERRORS, enterprise_problem
+from .release_views import confirmation
 from .resource_views import CREATE, DESCRIPTIONS, directory, editor, history, preview
 from .resources import Library, test_connection
 
@@ -130,7 +131,8 @@ def resource_portal(auth: AuthService):
                 library = Library(db, tenant_id, actor.id)
                 result = library.preview(resource_id, revision)
                 back = f'<a href="/enterprise/{tenant_id}/agents/{resource_id}">← 返回草稿</a>'
-                return shell("下载前预览", back + preview(library, result), active=kind,
+                review = back + preview(library, result) + confirmation(library, result, request.cookies[BROWSER_COOKIE])
+                return shell("下载前预览", review, active=kind,
                              tenant_id=tenant_id, tenant_name=library.tenant.name, email=actor.email)
         else:
             with auth.sessions.begin() as db:

@@ -25,6 +25,7 @@ ENTERPRISE_ERRORS = {
     "policy_changed": "权限已变更，请刷新后重新设置。",
     "model_denied": "只能分配上级范围内已上架的模型。",
     "department_cycle": "该调整会形成循环层级，请选择其他上级部门。",
+    "department_has_releases": "请在部门表格中打开已发布助手，逐个撤回对应版本后再停用部门。",
     "department_in_use": "请先迁移现有成员或子部门，并撤回该部门的待处理邀请。",
     "department_name_exists": "同一上级部门下已有此名称。",
     "invalid_parent_department": "请选择本企业仍在使用的上级部门。",
@@ -103,14 +104,18 @@ def department_table(tenant_id: UUID, departments: list[DepartmentRow], csrf: st
             if dept.pending_invitation_count
             else "0"
         )
+        published = (
+            f'<a href="/enterprise/{tenant_id}/releases?department_id={dept.id}">{dept.published_agent_count}</a>'
+            if dept.published_agent_count else "0"
+        )
         rows.append(
             f"<tr><td>{escape(dept.name)}</td><td>{escape(parent)}</td><td>{badge(state, 'active' if dept.active else 'suspended')}</td>"
-            f"<td>{members}</td><td>{pending}</td>"
+            f"<td>{members}</td><td>{pending}</td><td>{published}</td>"
             f"<td><details><summary>编辑</summary>{edit}{change}</details></td></tr>"
         )
     return (
         '<div class="table-wrap"><table><thead><tr><th scope="col">部门</th><th scope="col">上级部门</th>'
-        '<th scope="col">状态</th><th scope="col">有效成员</th><th scope="col">待处理邀请</th><th scope="col">操作</th>'
+        '<th scope="col">状态</th><th scope="col">有效成员</th><th scope="col">待处理邀请</th><th scope="col">已发布助手</th><th scope="col">操作</th>'
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 

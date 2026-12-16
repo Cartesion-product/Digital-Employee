@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,3 +43,36 @@ class Version(Base):
     actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     request_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Release(Base):
+    __tablename__ = "releases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("template_id", "version"),
+        ForeignKeyConstraint(["tenant_id", "template_id"], ["enterprise_resources.tenant_id", "enterprise_resources.id"]),
+        ForeignKeyConstraint(["template_id", "revision"], ["resource_versions.resource_id", "resource_versions.revision"]),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    template_id: Mapped[UUID]
+    revision: Mapped[int]
+    version: Mapped[int]
+    manifest: Mapped[dict] = mapped_column(JSONB)
+    archive: Mapped[bytes] = mapped_column(deferred=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    request_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReleaseDepartment(Base):
+    __tablename__ = "release_departments"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "release_id"], ["releases.tenant_id", "releases.id"]),
+        ForeignKeyConstraint(["tenant_id", "department_id"], ["departments.tenant_id", "departments.id"]),
+        Index("ix_release_scope", "tenant_id", "department_id"),
+    )
+    tenant_id: Mapped[UUID]
+    release_id: Mapped[UUID] = mapped_column(primary_key=True)
+    department_id: Mapped[UUID] = mapped_column(primary_key=True)

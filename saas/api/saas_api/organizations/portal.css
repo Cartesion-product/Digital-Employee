@@ -172,7 +172,7 @@ fieldset { margin: 0; padding: 10px; border: 1px solid var(--line); border-radiu
 .option { cursor: pointer; min-height: 34px }
 .option input { flex: none; width: 16px; min-height: 16px; margin: 0 }
 form:has(input[type=hidden]:is([value=suspended],[value=disabled],[value=false],[value=removed],[value=disable])) button,
-form:is([action$="/leave"],[action$="/revoke"],[action$="/transfer"]) button { color: var(--bad); border-color: currentColor;
+form:is([action$="/leave"],[action$="/revoke"],[action$="/withdraw"],[action$="/transfer"]) button { color: var(--bad); border-color: currentColor;
   &:hover { background: var(--bad-bg) }
 }
 main > .panel { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 24px }
@@ -290,4 +290,22 @@ pre { background: var(--tint) }
   .model-editor .parameter-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px 12px }
   .parameter-grid small { min-height: 2.8em }
   .parameter-grid label { align-content: end }
+}
+
+/* Department releases and employee review */
+.release-meta { grid-template-columns: repeat(auto-fit,minmax(min(170px,100%),1fr)) }
+.release-meta dd { margin-inline: 0; font-size: 15px }
+.release-files code, .release-info code { display: block; margin-top: 6px; font-size: 12px }
+.release-info > p { color: var(--sub) }
+.release-files td:first-child { font-weight: 500 }
+.release-files td:last-child { font-family: monospace; font-size: 12px; color: var(--sub) }
+.release-files td:nth-child(2) { white-space: nowrap }
+.release-actions { border-top: 1px solid var(--line); padding-top: 20px }
+.release-actions textarea { resize: vertical; min-height: 76px }
+.release-actions .option { font-weight: 400; line-height: 1.6 }
+.release-actions button { justify-self: start }
+.release-actions details { color: var(--sub) }
+.release-actions summary { color: var(--bad); width: fit-content }
+@media (max-width: 700px) {
+  .release-meta > div + div { border: 0; padding-left: 0 }
 }

@@ -26,6 +26,7 @@ from .organizations.model_access import access_routes
 from .organizations.model_portal import model_routes
 from .organizations.platform import PlatformTenants
 from .organizations.portal import portal_routes
+from .organizations.release_portal import release_portal
 from .organizations.resource_portal import resource_portal
 from .organizations.routes import organization_routes
 from .tasks import task_routes
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(model_routes(auth))
     app.include_router(call_routes(auth))
     app.include_router(access_routes(auth))
+    app.include_router(release_portal(auth))
     app.include_router(resource_portal(auth))
     app.include_router(inference_routes(auth))
 

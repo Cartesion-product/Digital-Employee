@@ -17,6 +17,11 @@ Tool = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,
 Refs = Annotated[list[UUID], Field(max_length=64)]
 
 
+class Condition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+
+
 class Definition(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Short
@@ -94,6 +99,8 @@ def manifest(skill: Skill):
     result = []
     total = 0
     for name, content in sorted(skill.files.items()):
+        if name.casefold() in {"memory.md", "user.md", "auth.json", ".env", "sessions.json", "cron.json"}:
+            raise ApiError(422, "private_file", "请移除个人资料、记忆或运行时配置文件。")
         if (not FILENAME.fullmatch(name) or ".." in name
                 or re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", name.split(".")[0])):
             raise ApiError(422, "invalid_file", f"只支持单层 .md 或 .txt 文件：{name[:100]}")

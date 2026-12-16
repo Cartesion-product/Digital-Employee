@@ -11,6 +11,18 @@ from sqlalchemy.orm import Session
 from ..errors import ApiError
 from .management import audit, get_tenant, require_member
 from .models import Department, Invitation, InvitationDepartment, MemberDepartment, Membership
+from .resource_models import Release, ReleaseDepartment
+
+
+def release_counts(db: Session, tenant_id: UUID) -> dict[UUID, int]:
+    pairs = db.execute(
+        select(ReleaseDepartment.department_id, func.count(Release.template_id.distinct()))
+        .join(Release, Release.id == ReleaseDepartment.release_id)
+        .where(ReleaseDepartment.tenant_id == tenant_id, Release.withdrawn_at.is_(None))
+        .group_by(ReleaseDepartment.department_id)
+    )
+    return dict(pairs.all())
+
 
 DEPARTMENTS_PERMISSION = "tenant.departments.manage"
 DepartmentName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -40,6 +52,7 @@ class DepartmentRow(BaseModel):
     active: bool
     member_count: int
     pending_invitation_count: int
+    published_agent_count: int
 
 
 class DepartmentDirectory(BaseModel):
@@ -80,7 +93,7 @@ def pending_invitation_counts(db: Session, tenant_id: UUID) -> dict[UUID, int]:
     return dict(pairs.all())
 
 
-def department_row(dept: Department, members: int = 0, pending: int = 0) -> DepartmentRow:
+def department_row(dept: Department, members: int = 0, pending: int = 0, published: int = 0) -> DepartmentRow:
     return DepartmentRow(
         id=dept.id,
         name=dept.name,
@@ -88,6 +101,7 @@ def department_row(dept: Department, members: int = 0, pending: int = 0) -> Depa
         active=dept.active,
         member_count=members,
         pending_invitation_count=pending,
+        published_agent_count=published,
     )
 
 
@@ -96,13 +110,15 @@ def department_directory(db: Session, tenant_id: UUID, actor_id: UUID) -> Depart
     require_member(db, tenant, actor_id, DEPARTMENTS_PERMISSION)
     members = member_counts(db, tenant_id)
     pending = pending_invitation_counts(db, tenant_id)
+    published = release_counts(db, tenant_id)
     rows = db.scalars(
         select(Department).where(Department.tenant_id == tenant_id).order_by(Department.name, Department.id)
     )
     return DepartmentDirectory(
         tenant_id=tenant_id,
         tenant_name=tenant.name,
-        departments=[department_row(dept, members.get(dept.id, 0), pending.get(dept.id, 0)) for dept in rows],
+        departments=[department_row(dept, members.get(dept.id, 0), pending.get(dept.id, 0), published.get(dept.id, 0))
+                     for dept in rows],
     )
 
 
@@ -167,12 +183,15 @@ def change_department(
     active = body.active if body.active is not None else dept.active
     members = member_counts(db, tenant_id).get(dept.id, 0)
     pending = pending_invitation_counts(db, tenant_id).get(dept.id, 0)
+    published = release_counts(db, tenant_id).get(dept.id, 0)
 
     if parent_id != dept.parent_id or (active and not dept.active):
         check_parent(db, tenant_id, parent_id, dept.id)
     if (name, parent_id) != (dept.name, dept.parent_id):
         check_name(db, tenant_id, parent_id, name, dept.id)
     if dept.active and not active:
+        if published:
+            raise ApiError(409, "department_has_releases", "请先撤回该部门的所有发布版本。")
         child = db.scalar(
             select(Department.id)
             .where(
@@ -191,4 +210,4 @@ def change_department(
     if (name, parent_id, active) != (dept.name, dept.parent_id, dept.active):
         dept.name, dept.parent_id, dept.active = name, parent_id, active
         audit(db, tenant.id, actor_id, actor.role, "department.changed", dept.id, request_id)
-    return department_row(dept, members, pending)
+    return department_row(dept, members, pending, published)

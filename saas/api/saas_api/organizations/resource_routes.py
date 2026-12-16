@@ -4,19 +4,13 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth.schemas import Account
 from ..errors import ApiError
-from .definitions import Kind
+from .definitions import Condition, Kind
 from .resources import Library, metadata, test_connection
 
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100, pattern=r"^[!-~]+$")]
-
-
-class Condition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    revision: int = Field(ge=1)
 
 
 class Edit(Condition):

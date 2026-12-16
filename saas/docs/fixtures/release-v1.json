@@ -1,0 +1,80 @@
+{
+  "public_key": "uAbJ9W0vO4Q/B7i6CPrdC3IpmuFcDQfQI+/G0z//8l0=",
+  "manifest": {
+    "schema_version": 1,
+    "min_client_version": "0.0.0",
+    "tenant_id": "324f3fa3-ca2e-49be-ac3c-f2eacfb04047",
+    "release_id": "521ad166-f30a-4c73-b2b5-0cc0ef0918cd",
+    "template_id": "933df999-4753-44bd-9bfd-bb9b2f323123",
+    "revision": 1,
+    "draft_id": "35b737af-9950-4cf9-ab13-b2f1d61de8b4",
+    "name": "客户跟进助手",
+    "version": 1,
+    "changes": "销售部首版",
+    "department_ids": [
+      "d5e7780f-b5cb-4767-a4c8-6838bcb7cbd4"
+    ],
+    "model_preference": "deepseek-v4.1-flash",
+    "skills": [
+      {
+        "id": "69ffbfb3-f1e2-4608-82d5-2d18e3039b14",
+        "version_id": "a4591b29-603f-4c7d-9829-f571105920eb",
+        "version": "1.0.0",
+        "name": "整理拜访记录",
+        "entry": "skills/69ffbfb3-f1e2-4608-82d5-2d18e3039b14/SKILL.md",
+        "dependencies": []
+      }
+    ],
+    "connectors": [
+      {
+        "id": "48b0244e-e74b-4ad0-a354-50d36c37714f",
+        "version_id": "aa83efa0-e0c0-437d-ac44-6d2abf41a497",
+        "version": "1",
+        "name": "客户系统",
+        "authorization": "employee",
+        "url": "https://crm.example.com/mcp",
+        "tools": [
+          "customer.read"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "SOUL.md",
+        "bytes": 12,
+        "sha256": "07b228831927c252843e7cfc8eb0658ed0142d7dc7d3d9b8bff2038ec9f095f7"
+      },
+      {
+        "path": "TASKS.md",
+        "bytes": 18,
+        "sha256": "2262c255a9ed6de94f143d6871dec2e17184e00d263e26c59ec296b3394ec471"
+      },
+      {
+        "path": "skills/69ffbfb3-f1e2-4608-82d5-2d18e3039b14/SKILL.md",
+        "bytes": 27,
+        "sha256": "21d8ba861f78a5f13f5545e432e0b1523c880f6f751b3e9947b32a72ca233c5a"
+      }
+    ],
+    "bytes": 441,
+    "sha256": "b76ea66ccb06895519dc623a1abfbe0ea8876a2e9e15f8838b6932a3c86f1258",
+    "key_id": "d2c902af59b8843a9f0db199a99d6d870664b6513a9ed1c01f51f5889969a0c8",
+    "algorithm": "Ed25519",
+    "signature": "Cd3oNEfPCO48yZoz26GvmpI/braJEzdJ7L2i6SyIOmKZRlGohqW6482Yt+v9L00SdKotEp52kAKobdpFhkwPCw=="
+  },
+  "zip_base64": "UEsDBBQAAAAAAAAAIQD6vFa5DAAAAAwAAAAHAAAAU09VTC5tZOmUgOWUruWKqeeQhlBLAwQUAAAAAAAAACEAINxP/hIAAAASAAAACAAAAFRBU0tTLm1k5rGH5oC75ouc6K6/6K6w5b2VUEsDBBQAAAAAAAAAIQB8WKapGwAAABsAAAA0AAAAc2tpbGxzLzY5ZmZiZmIzLWYxZTItNDYwOC04MmQ1LTJkMThlMzAzOWIxNC9TS0lMTC5tZOWIl+WHuuS4i+asoeaLnOiuv+aXpeacn+OAglBLAQIUABQAAAAAAAAAIQD6vFa5DAAAAAwAAAAHAAAAAAAAAAAAAACAAQAAAABTT1VMLm1kUEsBAhQAFAAAAAAAAAAhACDcT/4SAAAAEgAAAAgAAAAAAAAAAAAAAIABMQAAAFRBU0tTLm1kUEsBAhQAFAAAAAAAAAAhAHxYpqkbAAAAGwAAADQAAAAAAAAAAAAAAIABaQAAAHNraWxscy82OWZmYmZiMy1mMWUyLTQ2MDgtODJkNS0yZDE4ZTMwMzliMTQvU0tJTEwubWRQSwUGAAAAAAMAAwDNAAAA1gAAAAAA",
+  "invalid": [
+    {
+      "reason": "signature",
+      "override": {
+        "version": 2
+      }
+    },
+    {
+      "reason": "archive_digest",
+      "override": {
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "SVy31lDr8PuNy4TS/EzISshnooHSv97c1fV2P9qdZDegAwhK3QcA7vWO9jKknQ+FKyR638bijNrS5N5bDOxWCA=="
+      }
+    }
+  ]
+}

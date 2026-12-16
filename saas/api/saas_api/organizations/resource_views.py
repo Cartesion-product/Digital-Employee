@@ -138,7 +138,8 @@ def history(library, row, current, path, csrf):
         if row.kind == "connectors" and row.revision == current.revision:
             buttons = form(root + "/test", csrf, action, "测试连接")
         if row.kind == "agents" and row.revision == current.revision:
-            buttons = form(root + "/preview", csrf, action, "下载前预览")
+            buttons = (f'<a href="/enterprise/{row.tenant_id}/releases?template_id={row.id}">发布历史</a>'
+                       + form(root + "/preview", csrf, action, "下载前预览"))
         elif row.kind != "agents" and row.revision == current.revision:
             buttons += form(root + "/disable", csrf, action + hidden("action", "disable"), "停用")
     info = ""
@@ -200,5 +201,4 @@ def preview(library, data):
         f'<h3>角色说明</h3><pre>{escape(agent["role"])}</pre><h3>任务步骤</h3><pre>{escape(agent["steps"])}</pre></section>'
         f'<div class="compose"><section><h2>{icon("skills")}技能文件</h2>{skills or "未引用技能"}</section>'
         f'<section><h2>{icon("connectors")}连接与工具</h2>{connectors or "未引用连接"}</section></div>'
-        '<p>当前为草稿预览，尚未向员工发布。</p>'
     )

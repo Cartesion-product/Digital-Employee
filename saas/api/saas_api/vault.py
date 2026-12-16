@@ -12,14 +12,14 @@ from .database import database_url
 from .errors import ApiError
 
 
-def cipher() -> AESGCM:
-    configured = os.environ.get("SAAS_DATA_KEY")
+def private_key(setting: str, filename: str) -> bytes:
+    configured = os.environ.get(setting)
     try:
         if configured:
             key = base64.b64decode(configured, validate=True)
         elif database_url().host in {"localhost", "127.0.0.1", "::1"}:
             # Local development only. Keep the key outside the repo and the database.
-            path = Path.home() / ".zeroth" / "saas-data.key"
+            path = Path.home() / ".zeroth" / filename
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if not path.exists():
                 try:
@@ -32,9 +32,13 @@ def cipher() -> AESGCM:
             raise ValueError
         if len(key) != 32:
             raise ValueError
-        return AESGCM(key)
+        return key
     except (ValueError, OSError):
-        raise ApiError(503, "vault_unavailable", "请检查服务端数据加密密钥配置。") from None
+        raise ApiError(503, "vault_unavailable", f"请检查服务端 {setting} 密钥配置。") from None
+
+
+def cipher() -> AESGCM:
+    return AESGCM(private_key("SAAS_DATA_KEY", "saas-data.key"))
 
 
 def seal(context: str, data: bytes) -> bytes:

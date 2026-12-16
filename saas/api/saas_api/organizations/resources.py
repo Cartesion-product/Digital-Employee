@@ -89,7 +89,7 @@ class Library:
             raise ApiError(422, "version_conflict", "同一资源只能使用一个版本。")
         return found
 
-    def validate(self, body, resource_id=None):
+    def validate(self, body, resource_id=None, *, skill_files=None):
         if isinstance(body, Connector):
             return {}
         skill_ids = body.skills if isinstance(body, Agent) else body.dependencies
@@ -100,6 +100,8 @@ class Library:
             skill = parse("skills", version.definition)
             if not set(skill.dependencies).issubset(skill_ids):
                 raise ApiError(422, "missing_dependency", f"请同时勾选 {skill.name} 的依赖版本。")
+            if skill_files is not None:
+                skill_files[version.id] = skill
             skills.append({**metadata(version), "name": skill.name, "files": manifest(skill), "entry": skill.entry})
         if isinstance(body, Skill):
             return {}
@@ -190,13 +192,14 @@ class Library:
                 counts["allowed"] += 1
         return counts
 
-    def preview(self, resource_id, revision):
+    def preview(self, resource_id, revision, *, skill_files=None):
         row = self.resource("agents", resource_id)
         if not row.active or revision != row.revision:
             raise stale()
         version = self.current(row)
         agent = parse("agents", version.definition)
-        return {**metadata(version), **self.validate(agent), "model_access": self.model_access(agent)}
+        return {**metadata(version), **self.validate(agent, skill_files=skill_files),
+                "model_access": self.model_access(agent)}
 
 
 def probe(url):

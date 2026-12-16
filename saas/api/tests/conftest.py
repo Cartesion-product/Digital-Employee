@@ -11,6 +11,8 @@ from sqlalchemy.engine import make_url
 @pytest.fixture
 def empty_database(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SAAS_DATA_KEY", base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.setenv("SAAS_RELEASE_KEY", base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.delenv("SAAS_RELEASE_PUBLIC_KEYS", raising=False)
     value = os.environ.get("SAAS_TEST_DATABASE_URL")
     if not value:
         pytest.fail("Set SAAS_TEST_DATABASE_URL to the dedicated PostgreSQL test server.")
