@@ -6,6 +6,8 @@ import type { saasAccountController } from '@/store/saas-account'
 
 import type { SaaSMembership, SaaSSpaceSelection } from '../../../electron/saas-account-types'
 
+import { EnterpriseCatalog } from './saas-catalog'
+
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
 
 const issues = {
@@ -105,18 +107,18 @@ function EnterpriseSpace({
   )
 }
 
-export function SaaSSpaceSettings({ controller }: { controller: Controller }) {
+export function SaaSSpaceSettings({ controller, onClose }: { controller: Controller; onClose?: () => void }) {
   const { busy, error, snapshot } = useStore(controller.spaceState)
   const [joinError, setJoinError] = useState(false)
   const selection = snapshot?.selection ?? { kind: 'personal' }
   const current = selection.kind === 'enterprise'
     ? snapshot?.context.memberships.find(membership => membership.membership_id === selection.membership_id)
     : undefined
-
   return (
     <section aria-label="工作空间" className="mt-4 space-y-3">
       <h3 className="text-sm font-semibold">工作空间</h3>
       <p aria-live="polite" className="text-sm">已选择：{current?.tenant_name ?? '个人空间'}</p>
+      <p className="text-xs text-muted-foreground">切换空间只影响新会话。已打开的会话仍使用原空间的模型权限和计费账户。</p>
       {snapshot?.issue && <p className="text-sm text-muted-foreground" role="status">{issues[snapshot.issue]}</p>}
       {error && <p className="text-sm text-muted-foreground" role="status">{errors[error]}</p>}
       <div className="flex flex-wrap gap-2">
@@ -150,6 +152,14 @@ export function SaaSSpaceSettings({ controller }: { controller: Controller }) {
           selection={selection}
         />
       ))}
+      {current && !busy && !error && current.permissions.includes('catalog.read') && selection.kind === 'enterprise' && (
+        <EnterpriseCatalog
+          catalog={controller.catalog}
+          department={current.departments.find(d => d.id === selection.department_id)?.name}
+          key={[snapshot?.context.user_id, selection.membership_id, selection.department_id].join('/')}
+          onClose={onClose}
+        />
+      )}
     </section>
   )
 }

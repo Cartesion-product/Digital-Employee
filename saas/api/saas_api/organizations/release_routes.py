@@ -46,9 +46,12 @@ def release_routes(auth, account_for):
 
     @router.get("/catalog")
     def catalog(tenant_id: UUID, account: Identity, template_id: UUID | None = None,
-                cursor: UUID | None = None, limit: Limit = 30):
+                cursor: UUID | None = None, limit: Limit = 30, department_id: UUID | None = None,
+                include_manifest: bool = False):
         with auth.sessions() as db:
-            return Catalog(db, tenant_id, account.id).listing(template_id, cursor, limit)
+            return Catalog(db, tenant_id, account.id, department_id).listing(
+                template_id, cursor, limit, include_manifest=include_manifest
+            )
 
     @router.get("/release-keys")
     def keys(tenant_id: UUID, account: Identity):
@@ -57,14 +60,17 @@ def release_routes(auth, account_for):
             return {kid: b64encode(key.public_bytes_raw()).decode() for kid, key in trusted_keys().items()}
 
     @router.get("/releases/{release_id}/manifest")
-    def manifest(tenant_id: UUID, release_id: UUID, account: Identity):
+    def manifest(tenant_id: UUID, release_id: UUID, account: Identity, department_id: UUID | None = None):
         with auth.sessions() as db:
-            return Catalog(db, tenant_id, account.id).read(release_id).manifest
+            return Catalog(db, tenant_id, account.id, department_id).read(release_id).manifest
 
     @router.get("/releases/{release_id}/download", response_class=Response)
-    def download(tenant_id: UUID, release_id: UUID, account: Identity, request: Request):
+    def download(tenant_id: UUID, release_id: UUID, account: Identity, request: Request,
+                 department_id: UUID | None = None):
         with auth.sessions.begin() as db:
-            row = Catalog(db, tenant_id, account.id).read(release_id, download_request=request.state.request_id)
+            row = Catalog(db, tenant_id, account.id, department_id).read(
+                release_id, download_request=request.state.request_id
+            )
             return archive_response(row)
 
     return router

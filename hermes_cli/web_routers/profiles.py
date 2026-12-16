@@ -1007,6 +1007,28 @@ async def list_profiles_endpoint():
     return await _read_profiles()
 
 
+@router.post("/api/saas/installed/{name}/activate")
+async def activate_installed_assistant(name: str, request: Request):
+    """Ask the local owner gateway to serve a newly committed desktop release."""
+    from hermes_constants import get_default_hermes_root, hermes_home_key, is_saas_enterprise_home
+    from hermes_cli.gateway_multiplex_served import notify_multiplexer_profiles_changed
+
+    grant = getattr(request.state, "native_http_principal", None)
+    root = get_default_hermes_root()
+    if (not grant or not grant.get("profile_id") or
+            hermes_home_key(grant["profile_id"]) != hermes_home_key(root)):
+        raise HTTPException(status_code=403, detail="Local desktop owner required")
+    home = root / "profiles" / name
+    if (home.name != name or not is_saas_enterprise_home(home) or home.is_symlink()
+            or home.resolve() != root.resolve() / "profiles" / name
+            or not (home / "saas-release.json").is_file()):
+        raise HTTPException(status_code=404, detail="Assistant not installed")
+    # A just-created second Profile can still be parked for a full watcher
+    # interval. Use the same rescan as profile create, off the gateway loop.
+    served = await asyncio.to_thread(notify_multiplexer_profiles_changed, name)
+    return {"ready": bool(served and name in served)}
+
+
 @router.post("/api/profiles")
 async def create_profile_endpoint(body: ProfileCreate):
     explicit_source = (body.clone_from or "").strip()

@@ -812,7 +812,7 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   ) : activeView === 'keys' ? (
     <KeysSettings onViewChange={openKeysView} view={keysView} />
   ) : activeView === 'saas-account' || (activeView === 'billing' && hasProductAccount) ? (
-    <SaaSAccountSettings />
+    <SaaSAccountSettings onClose={onClose} />
   ) : activeView === 'billing' ? (
     <BillingSettings />
   ) : RedesignSettingsPage ? (

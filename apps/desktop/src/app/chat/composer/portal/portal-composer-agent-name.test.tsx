@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
 import { $botMeta } from '@/plugins/hermes-bots/data'
 import { $fleetRoster } from '@/store/fleet-roster'
-import { $activeGatewayProfile, $profiles } from '@/store/profile'
+import { $activeGatewayProfile, $newChatRoute, $profiles } from '@/store/profile'
+import { $saasProfileScope } from '@/store/saas-profile-scope'
 import { setConnection } from '@/store/session'
 import { $shellChoice } from '@/store/shell-variant'
 
@@ -135,6 +136,24 @@ describe('Portal composer agent name (HADESK-586)', () => {
     )
 
     expect(placeholderText(view.container)).toBe('Ask Profile Two anything')
+  })
+
+  it('names the pinned enterprise assistant before the foreground profile catches up', () => {
+    const prefix = 'saas-tenant-0123456789abcdef0123-'
+    const profile = prefix + '11111111111111111111'
+    $saasProfileScope.set(prefix)
+    $profiles.set([
+      { display_name: 'Previous', is_default: false, name: 'previous' },
+      { display_name: 'Follow-up', is_default: false, name: profile }
+    ] as typeof $profiles.value)
+    $newChatRoute.set({ connectionId: 'local', profile })
+    try {
+      expect(placeholderText(renderComposer({}, 'previous').container)).toBe('Ask Follow-up anything')
+    } finally {
+      cleanup()
+      $newChatRoute.set(null)
+      $saasProfileScope.set(undefined)
+    }
   })
 
   it('names the in-place Bot chat from its composer scope, not the active profile', () => {

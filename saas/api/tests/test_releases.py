@@ -58,6 +58,13 @@ def test_signed_snapshot_and_concurrent_publication(auth_client, organization, d
     error(client.post(url, headers=next_key, json=FIRST), 409, "release_changed")
     endpoint = api + "/releases/" + first["id"]
     manifest = client.get(endpoint + "/manifest", headers=staff).json()
+    params = {"department_id": body["departments"][0], "include_manifest": True}
+    desktop = client.get(api + "/catalog", headers=staff, params=params).json()
+    assert desktop["items"] == [{**first, "manifest": manifest}]
+    params["department_id"] = first["id"]
+    assert client.get(api + "/catalog", headers=staff, params=params).json()["items"] == []
+    for action in ("/manifest", "/download"):
+        assert client.get(endpoint + action, headers=staff, params=params).status_code == 404
     assert manifest["skills"][0]["version_id"] == skill["version_id"]
     assert manifest["connectors"][0]["tools"] == ["customer.read"]
     assert "example.com" not in json.dumps({k: v for k, v in manifest.items() if k != "connectors"})

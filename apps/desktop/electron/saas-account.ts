@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 
-import { ipcMain, safeStorage, shell } from 'electron'
+import { app, ipcMain, safeStorage, shell } from 'electron'
 
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
@@ -11,6 +11,7 @@ import type {
   SaaSAccount, SaaSAccountContext, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
   SaaSStartedTask, SaaSTaskOwner
 } from './saas-account-types'
+import { createReleaseCatalog } from './saas-catalog'
 import { startModelBridge, taskKey } from './saas-model'
 import { createSaaSSpaceController, createSaaSSpaceStorage, selectionFrom } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
@@ -55,14 +56,14 @@ function origin() {
   return url.origin
 }
 
-async function request<T>(route: string, init?: RequestInit): Promise<T> {
+async function requestResponse(route: string, init?: RequestInit, timeout = 10_000): Promise<Response> {
   const url = origin() + route
   let response: Response
   try {
     response = await fetch(url, {
       ...init,
       redirect: 'error',
-      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
+      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout)
     })
   } catch {
     throw new Error('saas_account_unavailable')
@@ -75,6 +76,11 @@ async function request<T>(route: string, init?: RequestInit): Promise<T> {
     const code = body?.error?.code
     throw new ResponseError(response.status, typeof code === 'string' && /^[a-z0-9_]+$/.test(code) ? code : undefined)
   }
+  return response
+}
+
+async function request<T>(route: string, init?: RequestInit): Promise<T> {
+  const response = await requestResponse(route, init)
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
@@ -390,6 +396,33 @@ export function registerSaaSAccount(
       : snapshot
   }
 
+  let spaceGeneration = 0
+  const releases = createReleaseCatalog(async () => {
+    const generation = spaceGeneration
+    const snapshot = await spaceController().read()
+    const { selection, context } = snapshot
+    const saved = readTokens()
+    if (!workspaceStorage?.bootKey || selection.kind !== 'enterprise' || snapshot.issue || !saved ||
+        saved.account?.id !== context.user_id || !context.memberships.some(member =>
+          member.membership_id === selection.membership_id && member.tenant_id === selection.tenant_id &&
+          member.status === 'active' && member.permissions.includes('catalog.read'))) {
+      throw new Error('release_scope_changed')
+    }
+    function guard() {
+      if (generation !== spaceGeneration || pending || signingOut || restarting || !workspaceAccess ||
+          readTokens()?.account?.id !== context.user_id) {throw new Error('release_scope_changed')}
+    }
+    guard()
+    const headers = bearer(saved.tokens)
+    return {
+      scope: { ...selection, user_id: context.user_id, prefix: enterpriseProfilePrefix(context.user_id, selection),
+        hermesHome: workspaceStorage.hermesHome },
+      guard,
+      get: <T>(route: string) => request<T>(route, { headers }),
+      download: (route: string) => requestResponse(route, { headers }, 30_000)
+    }
+  }, app.getVersion())
+
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
   async function startTask(value?: unknown): Promise<SaaSStartedTask> {
@@ -505,8 +538,16 @@ export function registerSaaSAccount(
     session,
     context,
     space: () => spaceController().read().then(profileScope),
-    selectSpace: (selection: unknown) => spaceController().select(selection).then(profileScope),
-    leaveEnterprise: () => spaceController().leaveEnterprise().then(profileScope),
+    selectSpace: (selection: unknown) => {
+      spaceGeneration++
+      return spaceController().select(selection).then(profileScope)
+    },
+    leaveEnterprise: () => {
+      spaceGeneration++
+      return spaceController().leaveEnterprise().then(profileScope)
+    },
+    catalog: releases.catalog,
+    installRelease: releases.install,
     startTask,
     bindTask,
     openJoin: async () => {
@@ -525,6 +566,7 @@ export function registerSaaSAccount(
     signIn,
     cancel: () => pending?.abort(),
     signOut: async (localOnly: unknown) => {
+      spaceGeneration++
       const result = await signOut(localOnly === true)
       if (workspace?.bootKey && !restarting) {
         restartWorkspace()

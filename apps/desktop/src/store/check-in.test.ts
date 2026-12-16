@@ -49,6 +49,15 @@ describe('the check-in (C7)', () => {
     expect($checkInDue.get()).toBe(true)
   })
 
+  it('keeps the upstream onboarding survey out of the signed-in desktop and its tray', () => {
+    vi.stubGlobal('hermesDesktop', { saasAccount: { enabled: true } })
+    noteTaskFinished('personal')
+    noteTaskFinished('enterprise')
+    expect($checkInDue.get()).toBe(false)
+    dismissCheckIn()
+    expect($checkInReopenable.get()).toBe(false)
+  })
+
   it('is not for someone who used Hermes before', () => {
     $guidanceLedger.set({ renameSplash: 'seen', finishedTaskChats: ['a', 'b'] })
 

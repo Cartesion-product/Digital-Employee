@@ -12,6 +12,8 @@
 
 import { atom, computed } from 'nanostores'
 
+import { productSaaSAccountEnabled } from '@/lib/saas-brand'
+
 import { $newcomer } from './first-time-splash'
 import { $finishedTaskChats, $guidanceLedger, FINISHED_TASK_CHATS_KEPT, markGuidance } from './guidance-ledger'
 import { recordIaAction } from './ia-metrics'
@@ -26,11 +28,15 @@ const $reopened = atom(false)
 export const $checkInDue = computed(
   [$newcomer, $finishedTaskChats, $guidanceLedger, $reopened],
   (newcomer, finished, ledger, reopened) =>
-    reopened || (newcomer && finished >= FINISHED_TASK_CHATS_KEPT && ledger.checkIn === undefined)
+    !productSaaSAccountEnabled() &&
+    (reopened || (newcomer && finished >= FINISHED_TASK_CHATS_KEPT && ledger.checkIn === undefined))
 )
 
 /** The tray lists the check-in once it was put away unanswered. */
-export const $checkInReopenable = computed($guidanceLedger, ledger => ledger.checkIn === 'dismissed')
+export const $checkInReopenable = computed(
+  $guidanceLedger,
+  ledger => !productSaaSAccountEnabled() && ledger.checkIn === 'dismissed'
+)
 
 export function answerCheckIn(answer: CheckInAnswer): void {
   $reopened.set(false)

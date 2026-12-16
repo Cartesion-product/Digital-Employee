@@ -1544,11 +1544,15 @@ def load_soul_md(context_length: Optional[int] = None, home_override: Path | Non
         ensure_hermes_home()
     except Exception as e:
         logger.debug("Could not ensure HERMES_HOME before loading SOUL.md: %s", e)
-    soul_path = (Path(home_override) if home_override is not None else get_hermes_home()) / "SOUL.md"
+    from hermes_constants import is_saas_enterprise_home
+
+    home = Path(home_override) if home_override is not None else get_hermes_home()
+    managed = is_saas_enterprise_home(home) and (home / "saas-release.json").is_file()
+    soul_path = home / "SOUL.md"
     if not soul_path.exists():
         return None
     try:
-        content = (_read_text_with_timeout(soul_path) or "").strip()
+        content = _read_context_file(soul_path, root=home if managed else None)
         if content:
             # Plugin-era desktop builds appended a frozen Bot Mode roster to SOUL.md; the server
             # now injects the live section in Bot Chat only, so the copy is dead weight everywhere.
@@ -1568,8 +1572,17 @@ def load_soul_md(context_length: Optional[int] = None, home_override: Path | Non
         except Exception as e:  # unparseable manifest is still a distribution: fail closed
             logger.debug("Could not read distribution manifest next to %s: %s", soul_path, e)
             user_authored = False
-        return _truncate_content(_scan_context_content(content, "SOUL.md", user_authored=user_authored), "SOUL.md",
-                                 context_length=context_length, read_path=str(soul_path))
+        # Enterprise instructions are third-party content. Keep the two files
+        # independent on disk for later updates and scan each before use.
+        identity = _scan_context_content(content, "SOUL.md", user_authored=user_authored and not managed)
+        soul = _truncate_content(identity, "SOUL.md", context_length=context_length, read_path=str(soul_path))
+        if managed:
+            steps_path = home / "TASKS.md"
+            steps = _read_context_file(steps_path, root=home)
+            if steps:
+                section = _context_section(steps, "TASKS.md", "TASKS.md", steps_path, context_length)
+                return f"{soul}\n\n{section}"
+        return soul
     except Exception as e:
         logger.debug("Could not read SOUL.md from %s: %s", soul_path, e)
         return None

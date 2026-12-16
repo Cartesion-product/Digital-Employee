@@ -137,6 +137,25 @@ def test_provider_auth_state_returns_none_when_neither_has_it(profile_env):
     assert get_provider_auth_state("nous") is None
 
 
+def test_enterprise_release_profile_never_falls_back_to_global_auth(profile_env, monkeypatch):
+    from hermes_cli import auth
+
+    profile = profile_env["global"] / "profiles" / "saas-tenant-0123456789abcdef0123-0123456789abcdef0123"
+    profile.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(profile))
+    _write(profile_env["global"] / "auth.json", _make_auth_store(
+        providers={"nous": {"access_token": "personal-token"}},
+        pool={"example": [{"id": "personal-only"}]},
+    ))
+    monkeypatch.setattr(auth, "_global_auth_store_cache", None)
+    assert auth.get_provider_auth_state("nous") is None
+    assert auth.read_credential_pool("example") == []
+    _write(profile / "auth.json", {})
+    assert auth.get_provider_auth_state("nous") is None
+    assert auth.read_credential_pool() == {}
+    assert auth._load_global_auth_store() == {}
+
+
 # ---------------------------------------------------------------------------
 # _load_provider_state — internal global fallback (issue #18594 follow-up)
 #

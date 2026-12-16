@@ -30,6 +30,7 @@ import { onComposerModelMenuRequest } from './focus'
 import { RICH_INPUT_SLOT } from './rich-editor'
 import { useComposerScope } from './scope'
 import type { ChatBarState } from './types'
+import { useSaaSDraftProfile } from './use-saas-draft-profile'
 
 // `shrink` (not `shrink-0`) with a truncating label: the pill is the one
 // control in the row that can give width back continuously, so it absorbs the
@@ -43,29 +44,30 @@ const UNKNOWN_TIER = atom('')
 // writing a manual override into the underlying conversation.
 function useManagedDefaultModel(selected: string) {
   const space = useStore($saasProfileScope)
+  const profile = useSaaSDraftProfile() ?? 'default'
   const gateway = useStore($gateway)
   const connected = useStore($gatewayState) === 'open'
-  const [catalog, setCatalog] = useState<{ space: typeof space; model: string; label?: string; selected: string } | null>(null)
+  const [catalog, setCatalog] = useState<{ space: typeof space; profile: string; model: string; label?: string; selected: string } | null>(null)
 
   useEffect(() => {
     if (!gateway || !connected || !productSaaSAccountEnabled()) {return}
     let active = true
     void queryClient.fetchQuery({
-      queryKey: ['model-options', 'saas-default', space],
-      queryFn: () => requestModelOptions({ gateway, profile: 'default' }),
+      queryKey: ['model-options', 'saas-default', space, profile],
+      queryFn: () => requestModelOptions({ gateway, profile }),
       staleTime: 60_000
     }).then(options => {
       if (active && options.providers.some(row => row.source === 'saas')) {
         const provider = options.providers.find(row => row.source === 'saas')
-        const model = provider?.models?.includes(selected) ? selected : options.model ?? ''
-        setCatalog({ space, model, selected, label: managedModelLabel(provider, model) })
+        const model = profile === 'default' && provider?.models?.includes(selected) ? selected : options.model ?? ''
+        setCatalog({ space, profile, model, selected, label: managedModelLabel(provider, model) })
       }
     }).catch(() => undefined)
 
     return () => { active = false }
-  }, [connected, selected, gateway, space])
+  }, [connected, selected, gateway, space, profile])
 
-  return catalog && catalog.space === space && catalog.selected === selected ? catalog : undefined
+  return catalog && catalog.space === space && catalog.profile === profile && catalog.selected === selected ? catalog : undefined
 }
 
 const PILL = cn(

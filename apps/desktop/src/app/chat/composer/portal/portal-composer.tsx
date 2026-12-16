@@ -12,6 +12,7 @@ import { COMPOSER_AREAS } from '../contrib'
 import { ModelPill } from '../model-pill'
 import { ReasoningPill } from '../reasoning-pill'
 import { type ComposerScope, useComposerScope } from '../scope'
+import { useSaaSDraftProfile } from '../use-saas-draft-profile'
 
 import { PortalPrimaryActions } from './portal-actions'
 import { PortalAttachMenu } from './portal-attach-menu'
@@ -100,7 +101,8 @@ export function PortalComposer(props: PortalComposerProps) {
   const c = t.composer
   const advanced = useStore($interfaceMode) === 'advanced'
   const scope = useComposerScope()
-  const { connectionId: effectiveConnectionId, profile: effectiveProfile } = composerOwner(scope, profile)
+  const draftProfile = useSaaSDraftProfile()
+  const { connectionId: effectiveConnectionId, profile: effectiveProfile } = composerOwner(scope, draftProfile || profile)
   const aui = useAui()
   // Subscribe only to the empty/non-empty boolean edge instead of full `composer.text` so typing
   // characters 2..N never re-renders the entire Portal composer card chrome.

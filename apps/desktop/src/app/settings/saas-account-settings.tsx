@@ -35,7 +35,7 @@ function AccountControls({ controller, startup = false }: { controller: Controll
           {account ? '打开工作空间' : phase === 'waiting' ? '等待浏览器授权' : '登录工作空间'}
         </h1>
       ) : (
-        <h2 className="text-base font-semibold">数字员工账号</h2>
+        <h2 className="text-sm font-semibold">登录账号</h2>
       )}
       <p aria-live="polite" className="text-sm text-muted-foreground">
         {account?.email ??
@@ -66,7 +66,7 @@ function AccountControls({ controller, startup = false }: { controller: Controll
             {startup && <ArrowUpRight aria-hidden />}
           </Button>
         )}
-        {!busy && account && <Button onClick={() => void controller.signOut()}>退出数字员工账号</Button>}
+        {!busy && account && <Button onClick={() => void controller.signOut()} size="sm" variant="outline">退出数字员工账号</Button>}
         {phase === 'unavailable' && (
           <>
             <Button onClick={() => void controller.read(true)} variant="outline">
@@ -82,19 +82,19 @@ function AccountControls({ controller, startup = false }: { controller: Controll
   )
 }
 
-export function SaaSAccountSettings() {
+export function SaaSAccountSettings({ onClose }: { onClose?: () => void }) {
   const controller = saasAccountController()
-  return controller ? <AccountSettings controller={controller} /> : null
+  return controller ? <AccountSettings controller={controller} onClose={onClose} /> : null
 }
 
-function AccountSettings({ controller }: { controller: Controller }) {
+function AccountSettings({ controller, onClose }: { controller: Controller; onClose?: () => void }) {
   const { phase, account, workspace } = useStore(controller.state)
 
   return (
     <>
       <AccountControls controller={controller} />
       {phase === 'signed-in' && account && workspace === 'ready' && (
-        <SaaSSpaceSettings controller={controller} key={account.id} />
+        <SaaSSpaceSettings controller={controller} key={account.id} onClose={onClose} />
       )}
     </>
   )

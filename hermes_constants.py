@@ -418,6 +418,13 @@ def named_profile_home(path: str | Path) -> Path | None:
     return None
 
 
+def is_saas_enterprise_home(home: Path) -> bool:
+    """A managed enterprise Profile, including one under an adopted legacy root."""
+    return home.parent.name == "profiles" and bool(
+        re.fullmatch(r"saas-tenant-[a-f0-9]{20}-[a-f0-9]{20}", home.name)
+    )
+
+
 def profile_name_for_home(path: str | Path | None) -> str | None:
     """Return the canonical profile id owning *path*, or ``None`` when it is not a profile home.
 

@@ -70,6 +70,48 @@ export interface SaaSSessionTask {
   taskId: string
 }
 
+export interface SaaSCatalogItem {
+  id: string
+  template_id: string
+  revision: number
+  version: number
+  name: string
+  changes: string
+  bytes: number
+  sha256: string
+  model_preference: string | null
+  created_at: string
+}
+
+export interface SaaSReleasePreview extends SaaSCatalogItem {
+  manifest_sha256: string
+  skills: string[]
+  connectors: { name: string; tools: string[]; authorization: string }[]
+  profile?: string
+  installedModel?: string
+  error?: string
+}
+
+export interface SaaSCatalogResponse {
+  items: SaaSReleasePreview[]
+  next_cursor: string | null
+  models: string[]
+  labels: Record<string, string>
+  default: string
+}
+
+export interface SaaSInstallRequest {
+  id: string
+  manifest_sha256: string
+  model?: string
+}
+
+export interface SaaSInstallResult {
+  profile: string
+  existing: boolean
+  model?: string
+}
+
 export interface SaaSAccountBridge {
   enabled: boolean
   account: () => Promise<SaaSAccount | null>
@@ -78,6 +120,8 @@ export interface SaaSAccountBridge {
   space: () => Promise<SaaSSpaceSnapshot>
   selectSpace: (selection: SaaSSpaceSelection) => Promise<SaaSSpaceSnapshot>
   leaveEnterprise: () => Promise<SaaSSpaceSnapshot>
+  catalog?: (cursor?: string) => Promise<SaaSCatalogResponse>
+  installRelease?: (request: SaaSInstallRequest) => Promise<SaaSInstallResult>
   startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
   bindTask?: (input: SaaSSessionTask) => Promise<void>
   openJoin: () => Promise<void>

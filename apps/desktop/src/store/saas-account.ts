@@ -4,6 +4,7 @@ import type {
   SaaSAccount, SaaSAccountBridge, SaaSSpaceSelection, SaaSSpaceSnapshot, SaaSWorkspace
 } from '../../electron/saas-account-types'
 
+import { createCatalogStore } from './saas-catalog'
 import { $saasProfileScope } from './saas-profile-scope'
 
 type AccountPhase = 'reading' | 'signed-out' | 'waiting' | 'signed-in' | 'reauthorize' | 'unavailable' | 'signing-out'
@@ -25,6 +26,15 @@ interface SpaceState {
 export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   const state = atom<AccountState>({ phase: 'reading', account: null, notice: null })
   const spaceState = atom<SpaceState>({ snapshot: null, busy: false, error: null })
+  const catalog = createCatalogStore(bridge)
+  spaceState.listen((current, previous) => {
+    const selected = current.snapshot?.selection
+    if (current.busy || current.error || !current.snapshot || selected?.kind !== 'enterprise' ||
+        JSON.stringify(selected) !== JSON.stringify(previous?.snapshot?.selection) ||
+        current.snapshot.context.user_id !== previous?.snapshot?.context.user_id) {
+      catalog.reset()
+    }
+  })
   let pending: Promise<void> | undefined
   let opening: Promise<void> | undefined
   let spaceRevision = 0
@@ -220,7 +230,7 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
 
   return {
     state, read, signIn, cancel, signOut, openWorkspace,
-    spaceState,
+    spaceState, catalog,
     readSpace,
     selectSpace: (selection: SaaSSpaceSelection) => writeSpace(() => bridge.selectSpace(selection)),
     leaveEnterprise: () => writeSpace(bridge.leaveEnterprise),

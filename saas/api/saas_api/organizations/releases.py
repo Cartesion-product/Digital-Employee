@@ -145,7 +145,7 @@ def active(manifest, current):
 
 
 class Catalog:
-    def __init__(self, db, tenant_id, actor):
+    def __init__(self, db, tenant_id, actor, department_id=None):
         self.db = db
         # Serialize the check with transfers, withdrawal, suspension and resource edits.
         self.tenant = db.get(Tenant, tenant_id, with_for_update={"read": True})
@@ -156,6 +156,8 @@ class Catalog:
             MemberDepartment, Department.id == MemberDepartment.department_id
         ).where(Department.tenant_id == tenant_id, Department.active,
                 MemberDepartment.membership_id == self.member.id)))
+        if department_id is not None:
+            self.scope.intersection_update({department_id})
         grants = select(ReleaseDepartment.release_id).where(
             ReleaseDepartment.tenant_id == tenant_id, ReleaseDepartment.department_id.in_(self.scope)
         )
@@ -177,7 +179,7 @@ class Catalog:
         current = live_resources(self.db, self.tenant.id, rows)
         return [row for row in rows if active(row.manifest, current)]
 
-    def listing(self, template_id=None, cursor=None, limit=30):
+    def listing(self, template_id=None, cursor=None, limit=30, *, include_manifest=False):
         query = self.query
         if template_id:
             query = query.where(Release.template_id == template_id)
@@ -186,7 +188,11 @@ class Catalog:
             page = cursor_filter(query, self.db, self.tenant.id, cursor)
             rows = self.db.scalars(page.order_by(Release.created_at.desc(), Release.id.desc())
                                    .limit(limit + 1)).all()
-            items.extend(summary(row) for row in self.checked(rows))
+            for row in self.checked(rows):
+                item = summary(row)
+                if include_manifest:
+                    item["manifest"] = row.manifest
+                items.append(item)
             if len(rows) <= limit:
                 break
             cursor = rows[-1].id
