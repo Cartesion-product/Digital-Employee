@@ -108,16 +108,18 @@ M05 的账号设置通过主进程读取 `GET /api/v1/context`，展示已登录
 
 ### M11 桌面安装验收
 
-2026-12-16 · `763ac724` · [目录界面](../../apps/desktop/src/app/settings/saas-catalog.tsx) · [主进程目录](../../apps/desktop/electron/saas-catalog.ts) · [安装与校验](../../apps/desktop/electron/saas-release.ts) · [部门接口](backend.md#m11-部门目录与下载)。
+2026-12-16 · `763ac724`、`536e8c11` · [目录界面](../../apps/desktop/src/app/settings/saas-catalog.tsx) · [主进程目录](../../apps/desktop/electron/saas-catalog.ts) · [安装与校验](../../apps/desktop/electron/saas-release.ts) · [部门接口](backend.md#m11-部门目录与下载)。
 
 1. 邮箱登录后打开「设置 → 数字员工账号」，选择企业与计费部门。目录显示版本、变更、默认模型、技能、远程工具范围和授权方式。允许多选、加载更多和逐项重试。默认模型不可用时须另选成员可用模型。翻页发现权限变化后，勾选、按钮和提交使用同一份最新授权。切换空间后取消剩余队列并忽略迟到结果。
 2. 主进程从当前账号和工作空间取得成员身份，验证 Ed25519 签名、最低客户端版本与预览摘要。下载至该账号根目录下的临时目录，核对 ZIP、逐文件摘要、路径、技能入口、固定依赖版本及工具清单。提交前再次检查成员、部门、版本、公钥和模型权限。同卷重命名后才可见，失败清理本次暂存。重名模板按发布标识区分，重复安装同一版本保留本地修改。
 3. 独立 Profile 的 `saas-release.json` 保存用户、成员、企业、部门、模板、版本、发布 ID、清单与摘要、实际模型、连接和 Profile。角色与步骤分别从 `SOUL.md`、`TASKS.md` 扫描后加载。技能入口按 `SKILL.md` 发现，保留清单中的原始路径。企业副本使用独立的空凭据文件，不回读根 OAuth 和凭据池。远程工具仅展示，`mcp_servers` 为空，M13 再接入授权。
 4. 安装后和点击「新建会话」时，通过本机默认 Profile 的原生授权调用 [激活接口](../../hermes_cli/web_routers/profiles.py) `POST /api/saas/installed/{name}/activate`，通知运行中的 Gateway 重新加载 Profile。连接失败保留副本，可重试打开。切换助手时，首发前的名称和模型跟随待发送会话。切换空间只影响新会话，旧会话保留原任务归属。
 
-**Windows 实测**　隔离 PostgreSQL、Edge、Electron 和本机 Gateway，使用两个临时数据目录验证登录回环、桌面重启、首次安装立即打开、刷新后已安装状态与同一 Gateway 下个人和企业会话切换。甲企业销售部一次安装两个助手。销售复盘使用 Qwen Plus，实际调用 `skill_view(contact-review)`，第二次请求带入技能正文。客户跟进与个人会话使用 DeepSeek V4.1 Flash，没有带入销售复盘的角色、步骤或该技能。模型上游为本地模拟，结论仅覆盖请求内容、路由和技能执行。新工作区连续打开两个助手均未再出现 `profile_parked`，账号模式不再显示旧版回访问卷。
+**Windows 实测**　隔离 PostgreSQL、Edge、Electron 和本机 Gateway，使用独立临时数据目录验证登录回环、桌面重启、首次安装立即打开、刷新后已安装状态与同一 Gateway 下个人和企业会话切换。甲企业销售部一次安装两个助手。销售复盘使用 Qwen Plus，实际调用 `skill_view(contact-review)`，第二次请求带入技能正文。客户跟进与个人会话使用 DeepSeek V4.1 Flash，没有带入销售复盘的角色、步骤或该技能。模型上游为本地模拟，结论仅覆盖请求内容、路由和技能执行。新工作区连续打开两个助手均未再出现 `profile_parked`，账号模式不再显示旧版回访问卷。
 
-**自动化回归**　桌面 11 个文件 66 项通过，覆盖中断、篡改、磁盘失败、并发重复、跨空间结果、模型撤权、分页与入口大小写。Python 5 个模块 75 项通过，13 项按平台跳过。API 全量 56 项通过。类型检查、Electron 构建、Ruff、shims 和 Oxlint 通过。
+**首次启动**　全新工作区出现过两轮各约 120 秒的默认插件检查。账号模式改用[5 秒前台等待](../../apps/desktop/electron/default-plugins-preflight.ts)，超时后由安装进程在后台继续。保留独立模式原有等待和显式参数。在另一全新工作区中，默认插件等待 5.03 秒，计入 Python 进程启动约 8 秒，Gateway 就绪约 29 秒，渲染层就绪约 33 秒。数据来自一次 Windows 开发包运行，不含浏览器登录时间。随后再次批量安装、刷新和执行技能成功。Windows 写入带 BOM 的模型桥配置也可正常读取。
+
+**自动化回归**　桌面 12 个文件 90 项通过，覆盖中断、篡改、磁盘失败、并发重复、跨空间结果、模型撤权、分页、入口大小写和启动超时。插件启动用例通过 Node 启动真实子进程，Windows 无需执行无扩展名的 shell 脚本。Python 5 个模块 76 项通过，13 项按平台跳过。API 全量 56 项通过。类型检查、Electron 构建、Ruff、shims 和 Oxlint 通过。
 
 ### 更新、撤回与恢复
 
