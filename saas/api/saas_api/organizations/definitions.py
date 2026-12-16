@@ -54,6 +54,12 @@ class Agent(Definition):
 
 
 SCHEMAS = {"skills": Skill, "connectors": Connector, "agents": Agent}
+FIELD_NAMES = {
+    "name": "名称", "description": "说明", "version": "版本", "entry": "入口文件",
+    "manifest": "文件清单", "files": "技能文件", "dependencies": "依赖", "changes": "变更说明",
+    "url": "连接地址", "authorization": "授权方式", "tools": "工具", "role": "角色",
+    "steps": "工作步骤", "model_preference": "默认模型", "skills": "技能", "departments": "部门",
+}
 SECRET = re.compile(
     r"(?i)(?:\b(?:sk|ghp|xox[baprs])[-_][a-z0-9._-]{6,}|-----BEGIN [\w ]*PRIVATE KEY|"
     r"\bBearer\s+\S+|(?:api[-_ ]?key|secret|token|password|passwd|authorization|access[-_ ]?key|密钥|密码)"
@@ -105,7 +111,8 @@ def parse(kind: Kind, values: dict):
         definition = SCHEMAS[kind].model_validate(values)
     except ValidationError as exc:
         location = exc.errors(include_input=False)[0]["loc"][0]
-        raise ApiError(422, "invalid_definition", f"请检查字段 {str(location)[:80]} 的内容和长度。") from None
+        label = FIELD_NAMES.get(location, "表单")
+        raise ApiError(422, "invalid_definition", f"请检查{label}的内容和长度。") from None
     if isinstance(definition, Skill):
         manifest(definition)
     elif isinstance(definition, Connector):

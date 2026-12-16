@@ -24,6 +24,22 @@ AUDIT = "/ops/audit"
 LABELS = {"active": "正常", "suspended": "已停用"}
 INVITATION_LABELS = {"pending": "待接受", "accepted": "已接受", "revoked": "已撤销", "expired": "已过期"}
 DELIVERY_LABELS = {"pending": "待发送", "sent": "已发送", "failed": "发送失败"}
+AUDIT_LABELS = {
+    "platform.operator_initialized": "初始化运营账号",
+    "tenant.created": "开通企业",
+    "tenant.suspended": "停用企业",
+    "tenant.resumed": "恢复企业",
+    "account.disabled": "停用账号",
+    "account.enabled": "恢复账号",
+    "invitation.created": "创建邀请",
+    "invitation.resent": "重发邀请",
+    "model.created": "添加模型",
+    "model.enable": "上架模型",
+    "model.disable": "下架模型",
+    "model.default": "设为默认模型",
+    "model.rate_saved": "保存模型费率",
+    "model.renamed": "修改模型名称",
+}
 OPERATION_ERRORS = {
     "invalid_request": "请核对企业名称与管理员邮箱。",
     "invitation_mail_unavailable": "邮件服务暂不可用，请稍后重试。",
@@ -42,9 +58,8 @@ def problem(exc: ApiError):
         return RedirectResponse("/account/login?next=ops", status_code=303, headers=HEADERS)
     fallback = "当前账号没有平台运营权限。" if exc.status == 403 else "操作未完成，请重试。"
     message = OPERATION_ERRORS.get(exc.code, fallback)
-    return shell(
-        "请求未完成", f'<p role="alert">{message}</p><p><a href="/ops/tenants">返回企业列表</a></p>', exc.status
-    )
+    back = '<a href="/account">返回账号设置</a>' if exc.status == 403 else '<a href="/ops/tenants">返回企业列表</a>'
+    return shell("请求未完成", f'<p role="alert">{message}</p><p>{back}</p>', exc.status)
 
 
 def more(path: str, cursor: UUID | None, **filters) -> str:
@@ -247,12 +262,12 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             rows.append('<tr><td colspan="4">' + empty("users", "没有匹配的账号", "请检查邮箱后重试。") + "</td></tr>")
         response = shell(
             "账号管理",
-            "<p>停用账号会退出该账号的所有 SaaS 会话，并保留企业成员关系和个人数据。</p>"
             f'<form class="search" action="{USERS}"><label>搜索邮箱'
             f'<input name="q" value="{escape(q[:320], quote=True)}" maxlength="320"></label>'
             '<button type="submit">搜索</button></form>'
             '<div class="table-wrap"><table><thead><tr><th>账号</th><th>所属企业</th><th>状态</th><th>操作</th></tr>'
             f"</thead><tbody>{''.join(rows)}</tbody></table></div>{more(USERS, data.next_cursor, q=q)}", active="users", email=actor.email,
+            description="停用账号会结束该账号的所有登录会话，保留企业成员关系和个人数据。",
         )
         browser_cookie(response, request, csrf)
         return response
@@ -292,7 +307,8 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
         )
         rows = "".join(
             f"<tr><td>{event.occurred_at:%Y-%m-%d %H:%M:%S}</td><td>{event.actor_id}</td>"
-            f"<td>{escape(event.action)}<br>{escape(event.reason or '')}</td><td>{event.tenant_id or '平台'}</td>"
+            f'<td data-action="{escape(event.action)}">{AUDIT_LABELS.get(event.action, "其他操作")}'
+            f"<br>{escape(event.reason or '')}</td><td>{event.tenant_id or '平台'}</td>"
             f"<td>{event.object_id}</td><td>{escape(str(event.request_id))}</td></tr>"
             for event in data.items
         )
@@ -303,6 +319,7 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             filters + '<div class="table-wrap"><table><thead><tr><th>时间（UTC）</th><th>操作人</th>'
             "<th>操作与原因</th><th>企业</th><th>对象</th><th>请求编号</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></div>{more(AUDIT, data.next_cursor, tenant_id=tenant_id, object_id=object_id)}", active="audit", email=actor.email,
+            description="按企业或操作对象查看平台运营记录。",
         )
 
     return router

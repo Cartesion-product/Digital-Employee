@@ -65,6 +65,44 @@ def exchange(client, code, **overrides):
     })
 
 
+def test_sign_in_methods_are_shared_and_email_only(browser):
+    assert browser.get("/").headers["location"] == "/account"
+    invalid = browser.get("/oauth/authorize")
+    assert invalid.status_code == 400 and "无法发起授权" in invalid.text
+    assert 'href="/account/login"' not in invalid.text
+    assert browser.get("/account").headers["location"] == "/account/login"
+    for response in (browser.get("/account/login"), start_flow(browser)):
+        assert response.status_code == 200
+        assert 'lang="zh-CN"' in response.text and "Zeroth AI" in response.text
+        assert '<script' not in response.text
+        policy = response.headers["Content-Security-Policy"]
+        assert "default-src 'none'" in policy and "script-src" not in policy
+        assert 'value="email" checked' in response.text and "短信服务暂未开通" in response.text
+        assert 'disabled>发送验证码' in response.text
+        providers = re.findall(r'<button type="button" disabled>\s*<svg.*?</svg>(\S+)', response.text, re.DOTALL)
+        assert providers == ["GitHub", "微信", "QQ"]
+        assert 'name="phone"' not in response.text
+    for asset in ("grain.webp", "halftone.webp"):
+        assert browser.get("/account/" + asset).headers["content-type"] == "image/webp"
+
+
+def test_operator_login_retry_preserves_only_the_email_and_destination(browser):
+    register(browser)
+    failed = post(browser, "/account/login", email=EMAIL, password="wrong password", next="ops")
+    assert failed.status_code == 401
+    assert "邮箱或密码错误" in failed.text and EMAIL in failed.text
+    assert "wrong password" not in failed.text and 'name="next" type="hidden" value="ops"' in failed.text
+    signed_in = post(browser, "/account/login", email=EMAIL, password=PASSWORD, next="ops")
+    assert signed_in.headers["location"] == "/ops/tenants"
+    assert browser.get("/ops/tenants").status_code == 403
+    account = browser.get("/account")
+    assert "账号设置" in account.text and "显示设置" in account.text
+    assert '<a href="/ops' not in account.text
+    script = re.search(r"<script>(.+?)</script>", account.text, re.DOTALL)[1]
+    checksum = base64.b64encode(sha256(script.encode()).digest()).decode()
+    assert f"script-src 'sha256-{checksum}'" in account.headers["Content-Security-Policy"]
+
+
 def test_web_registration_login_and_logout_use_cookie(browser):
     register(browser)
     assert browser.get("/account/style.css").status_code == 200

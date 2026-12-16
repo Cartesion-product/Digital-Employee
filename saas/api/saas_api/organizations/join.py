@@ -30,9 +30,8 @@ def invitation_routes(auth: AuthService, invitations: Invitations) -> APIRouter:
     def signin():
         return page(
             "接受企业邀请",
-            "<p>请用收到邀请的邮箱登录，然后返回此页输入邮件中的邀请码。</p>"
-            '<nav><a href="/account/login">登录</a><a href="/account/register">注册</a></nav>',
-            401,
+            "<p>请用收到邀请的邮箱登录，然后返回此页输入邮件中的邀请码。</p>",
+            401, links='<nav><a href="/account/login">登录</a><a href="/account/register">注册</a></nav>',
         )
 
     def get_account(request: Request):

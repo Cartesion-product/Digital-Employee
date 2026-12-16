@@ -1,13 +1,27 @@
 """Shared server-rendered navigation and components for both management consoles."""
 
+from base64 import b64encode
+from hashlib import sha256
 from html import escape
+from pathlib import Path
 from uuid import UUID
 
 from fastapi.responses import HTMLResponse
 
-from ..auth.browser import BRAND, HEAD, HEADERS
+from ..web import HEAD, HEADERS
+from .context import AccountContext
+
+# Only this fixed appearance script runs in the console. Login and authorization remain script-free.
+PREFERENCES = Path(__file__).with_name("preferences.js").read_text(encoding="utf-8")
+SCRIPT_HASH = b64encode(sha256(PREFERENCES.encode()).digest()).decode()
+PORTAL_HEADERS = {**HEADERS, "Content-Security-Policy": HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{SCRIPT_HASH}'"}
 
 ICONS = {
+    "fold": "M3 4v16M20 12H7m6-6-6 6 6 6",
+    "menu": "M3 5h18M3 12h18M3 19h18",
+    "jump": "M6 18 18 6M6 6h12v12",
+    "settings": "M4 5h16v12H4zM8 21h8M12 17v4",
+    "lock": "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
     "skills": "M3 5l5-2 8 2 5-2v16l-5 2-8-2-5 2zM8 3v16M16 5v16",
     "connectors": "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
     "agents": "M4 6h16v14H4zM12 2v4M2 11v4m20-4v4M8 11v2m8-2v2M9 17h6",
@@ -55,27 +69,107 @@ def empty(symbol: str, title: str, hint: str) -> str:
     return f'<div class="empty">{icon(symbol)}<strong>{title}</strong><p>{hint}</p></div>'
 
 
+def nav_item(url: str, label: str, symbol: str, active: bool = False) -> str:
+    current = ' aria-current="page"' if active else ""
+    return (
+        f'<a href="{url}" title="{label}" aria-label="{label}"{current}>'
+        f'{icon(symbol)}<span>{label}</span></a>'
+    )
+
+
+def group(label: str, items: str) -> str:
+    return f'<div class="nav-group"><strong>{label}</strong>{items}</div>'
+
+
+def menu(routes: dict, root: str, active: str, groups: dict) -> str:
+    return "".join(
+        group(label, "".join(nav_item(f"{root}/{key}", *routes[key], active == key) for key in keys))
+        for label, keys in groups.items()
+    )
+
+
+def layout(
+    title: str, content: str, navigation: str, *, root: str, context: str, area: str,
+    description: str, email: str, status: int = 200,
+) -> HTMLResponse:
+    heading = escape(title)
+    name = escape(email.partition("@")[0]) or "我的账号"
+    initials = escape(email.partition("@")[0][:2].upper()) or "我"
+    return HTMLResponse(
+        HEAD + f'<title>{escape(context)} · {heading} · Zeroth AI</title>'
+        f'<script>{PREFERENCES}</script><link rel="stylesheet" href="/ops/style.css">'
+        '</head><body class="portal"><aside class="rail">'
+        '<button type="button" class="rail-toggle" aria-controls="navigation" aria-label="收起导航">'
+        f'{icon("fold")}{icon("menu")}</button>'
+        f'<a class="brand" href="{root}" aria-label="Zeroth AI 首页">'
+        f'<img src="/account/zeroth.svg" alt=""><span>Zeroth AI<small>{area}</small></span></a>'
+        '<div id="navigation">'
+        f'<a class="identity-row" href="/account" title="账号设置" aria-label="查看我的账号设置">{icon("account")}'
+        f'<span>{name}</span><small>账号</small>{icon("jump")}</a>'
+        f'<a class="scope" href="{root}" title="{escape(context)}"><span>当前空间</span>'
+        f'<strong>{escape(context)}</strong></a>'
+        f'<nav aria-label="主导航">{navigation}</nav>'
+        f'<a class="profile" href="/account" aria-label="我的账号" title="我的账号"><b>{initials}</b>'
+        f'<span>{name}<small>{escape(email)}</small></span></a></div></aside>'
+        f'<main class="workspace"><header><span aria-hidden="true">//</span>{escape(context)}　/　{heading}</header>'
+        f'<div class="heading"><h1>{heading}</h1><p>{escape(description)}</p></div>'
+        f'{content}</main></body></html>',
+        status_code=status, headers=PORTAL_HEADERS,
+    )
+
+
 def shell(
     title: str, content: str, status: int = 200, *, active: str = "", tenant_id: UUID | None = None,
     tenant_name: str = "", description: str = "", email: str = "",
 ) -> HTMLResponse:
-    links = ENTERPRISE if tenant_id else OPS
-    area = "企业管理" if tenant_id else "平台运营"
     root = f"/enterprise/{tenant_id}" if tenant_id else "/ops"
-    navigation = ""
-    for route, (label, symbol) in links.items():
-        current = ' aria-current="page"' if route == active else ""
-        navigation += f'<a href="{root}/{route}"{current}>{icon(symbol)}{label}</a>'
-    context = escape(tenant_name) or area
-    heading = escape(title)
-    account = escape(email) or "我的账号"
-    return HTMLResponse(
-        HEAD + f'<title>{context} · {heading} · Zeroth AI</title><link rel="stylesheet" href="/ops/style.css">'
-        f'</head><body><aside><a class="brand" href="{root}">{BRAND}</a>'
-        f'<div class="scope">{icon("departments" if tenant_id else "tenants")}{area}</div>'
-        f'<nav aria-label="主导航">{navigation}</nav><a class="profile" href="/account">{icon("account")}我的账号</a></aside>'
-        f'<div class="workspace"><header><div>{context}<span>/</span><strong>{heading}</strong></div>'
-        f'<a href="/account" aria-label="我的账号">{icon("account")}<span>{account}</span></a></header>'
-        f'<main><div class="heading"><h1>{heading}</h1><p>{description}</p></div>{content}</main></div></body></html>',
-        status_code=status, headers=HEADERS,
+    area = "企业管理" if tenant_id else "平台运营"
+    groups = (
+        {"组织管理": ("departments", "members", "invitations"), "模型与资源": ("models", "skills", "connectors", "agents")}
+        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "audit")}
     )
+    if status == 403:
+        root = "/account"
+        groups = {}
+    navigation = menu(ENTERPRISE if tenant_id else OPS, root, active, groups)
+    navigation += group("个人账号", nav_item("/account", "账号设置", "settings"))
+    return layout(title, content, navigation, root=root, context=tenant_name or area, area=area,
+                  email=email, description=description, status=status)
+
+
+def account_page(email: str, context: AccountContext, logout: str) -> HTMLResponse:
+    navigation = group("个人账号", nav_item("/account", "账号设置", "account", True)
+                       + nav_item("/join", "接受企业邀请", "invitations")
+                       + nav_item("#security", "账号安全", "lock"))
+    shortcuts = ""
+    if "platform.tenants.manage" in context.platform_permissions:
+        navigation += menu(OPS, "/ops", "", {"平台运营": tuple(OPS)})
+        shortcuts += f'<a class="button" href="/ops">{icon("tenants")}平台运营</a>'
+    spaces = "<p>个人空间</p>"
+    for member in context.memberships:
+        role = "企业管理员" if member.role == "admin" else "员工"
+        status = " · 已停用" if member.status == "suspended" else ""
+        departments = "、".join(escape(dept.name) for dept in member.departments)
+        spaces += f'<p>{escape(member.tenant_name)} · {role}{status}</p>'
+        if departments:
+            spaces += f'<p class="quiet">所属部门　{departments}</p>'
+        if "tenant.departments.manage" in member.permissions:
+            root = f"/enterprise/{member.tenant_id}"
+            navigation += menu(ENTERPRISE, root, "", {
+                "企业管理": ("departments", "members", "invitations"),
+                "模型与资源": ("models", "skills", "connectors", "agents"),
+            })
+            shortcuts += f'<a class="button" href="{root}">{icon("departments")}企业管理</a>'
+    content = (
+        f'<section class="account-links"><p>登录邮箱　{escape(email)}</p><div class="inline-actions">'
+        f'{shortcuts}<a class="button" href="/join">{icon("invitations")}接受企业邀请</a></div></section>'
+        '<section class="display"><h2>显示设置</h2><div class="switches">'
+        '<label><input id="contrast" type="checkbox" role="switch">增强对比度</label>'
+        '<label><input id="light-mode" type="checkbox" role="switch">浅色模式</label></div></section>'
+        f'<section class="spaces"><h2>工作空间</h2>{spaces}</section>'
+        '<section id="security"><h2>账号安全</h2><p>退出当前浏览器的登录不会影响桌面客户端。</p>'
+        f'<div class="inline-actions"><a class="button" href="/account/recover">{icon("lock")}重置密码</a>{logout}</div>'
+        '</section>'
+    )
+    return layout("账号设置", content, navigation, root="/account", context="个人空间", area="个人账号",
+                  email=email, description="管理登录信息、工作空间和显示偏好。")

@@ -87,6 +87,22 @@ def test_web_and_bearer_return_the_same_organization_context(auth_client, organi
     assert client.get("/api/v1/context", headers=bearer("invalid")).status_code == 401
 
 
+def test_browser_navigation_uses_current_workspace_permissions(auth_client, organization):
+    engine, _, alpha, beta, *_ = organization
+    auth_client.get("/account/login")
+    for role in ("employee", "operator", "admin"):
+        data = {**credentials(f"{role}@example.com"), "csrf": auth_client.cookies["hermes_browser"]}
+        page = auth_client.post("/account/login", data=data)
+        assert page.status_code == 200
+        assert ('href="/ops/models"' in page.text) == (role == "operator")
+        assert (f'href="/enterprise/{alpha}/agents"' in page.text) == (role == "admin")
+        assert str(beta) not in page.text
+    with Session(engine) as db, db.begin():
+        db.get_one(Tenant, alpha).status = "suspended"
+    page = auth_client.get("/account")
+    assert "已停用" in page.text and 'href="/enterprise/' not in page.text
+
+
 def test_permissions_come_from_the_current_membership_and_tenant(auth_client, organization):
     engine, _, alpha, beta, _, _, employee = organization
     client = auth_client

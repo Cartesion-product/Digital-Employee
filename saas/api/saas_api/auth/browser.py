@@ -11,7 +11,9 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
+from ..organizations.console import account_page
 from ..organizations.context import read_context
+from ..web import HEAD, HEADERS
 from .desktop import DesktopFlow, validate_request
 from .limits import allow_attempt
 from .recovery import Recovery, RecoveryMail
@@ -28,16 +30,11 @@ DESKTOP_FORM_ERRORS = {
     "rate_limited": "尝试次数过多，请稍后重试。你也可以取消授权。",
     "invalid_browser_request": "表单已失效，请重新提交或取消授权。",
 }
-HEADERS = {
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-}
 
 
 def field(name: str, label: str, kind: str = "text", value: str = "", autocomplete: str = "") -> str:
     hidden = kind == "hidden"
-    hint = {"email": "name@company.com", "password": "请输入密码"}.get(kind)
+    hint = {"email": "请输入邮箱地址", "password": "请输入密码"}.get(kind)
     control = (
         f'<input name="{name}" type="{kind}" value="{escape(value, quote=True)}"'
         + (f' autocomplete="{autocomplete}" required' if not hidden else "")
@@ -55,39 +52,72 @@ def form(action: str, csrf: str, fields: str, label: str) -> str:
     )
 
 
-HEAD = (
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-    '<meta name="viewport" content="width=device-width,initial-scale=1">'
-    '<link rel="icon" type="image/svg+xml" href="/account/zeroth.svg">'
-    '<link rel="stylesheet" href="/account/style.css">'
-)
-BRAND = '<span class="mark"></span>Zeroth AI'
+WEB_ERRORS = {
+    **DESKTOP_FORM_ERRORS,
+    "invalid_request": "请检查填写内容或链接后重试。",
+    "invalid_browser_request": "页面已过期，请重新打开表单。",
+    "email_already_registered": "此邮箱已注册，请登录或找回密码。",
+    "rate_limited": "操作过于频繁，请稍后重试。",
+    "invalid_reset": "重置链接无效或已过期，请重新申请。",
+    "recovery_unavailable": "暂时无法发送重置邮件，请稍后重试。",
+    "invalid_authorization": "授权链接无效，请从桌面客户端重新发起登录。",
+    "invalid_redirect": "无法确认桌面客户端，请重新发起登录。",
+}
 PAGE_HINTS = {
-    "登录": "使用数字员工账号进入工作空间。",
+    "登录": "一个账号，连接个人与企业工作空间。",
     "登录平台运营": "请使用具有平台运营权限的账号登录。",
     "授权桌面客户端": "授权后，桌面端可访问你的个人空间及获准使用的企业空间。",
-    "注册": "使用常用邮箱创建数字员工账号。",
+    "注册": "使用常用邮箱创建 Zeroth AI 账号。",
     "找回密码": "请输入注册邮箱，我们会向该邮箱发送重置链接。",
-    "重置密码": "为你的数字员工账号设置新密码。",
+    "重置密码": "为你的 Zeroth AI 账号设置新密码。",
     "授权完成": "请返回桌面客户端，继续打开工作空间。",
     "授权已取消": "本次登录已取消。请返回桌面客户端。",
 }
 
 
-def page(title: str, content: str, status: int = 200) -> HTMLResponse:
+def page(title: str, content: str, status: int = 200, *, links: str = "") -> HTMLResponse:
     hint = f'<p class="hint">{PAGE_HINTS[title]}</p>' if title in PAGE_HINTS else ""
     complete = title in {"账号已创建", "授权完成", "密码已更新", "邀请已接受", "请查收邮件"}
     state = '<span class="complete" aria-hidden="true">✓</span>' if complete else ""
+    heading = {"登录": "登录 Zeroth AI", "注册": "创建账号"}.get(title, title)
     return HTMLResponse(
-        HEAD + f'<title>{title} · Zeroth AI</title><link rel="stylesheet" href="/account/flight.css">'
-        '</head><body class="identity zeroth-entry">'
+        HEAD + f'<title>{escape(title)} · Zeroth AI</title></head><body class="identity">'
+        '<main class="entry"><div class="access">'
         '<div class="signature"><img src="/account/zeroth.svg#light" alt="">Zeroth AI</div>'
-        '<div class="flight" aria-hidden="true"><div class="plume">'
-        '<img src="/account/flight.webp" alt=""><img src="/account/flight.svg" alt=""></div></div>'
-        '<div class="edition" aria-hidden="true">DIGITAL WORKSPACE</div>'
-        f'<main class="access">{state}<h1>{title}</h1>{hint}{content}</main></body></html>',
+        f'{state}<h1>{escape(heading)}</h1>{hint}<div class="credentials">{content}</div>{links}'
+        '</div></main></body></html>',
         status_code=status, headers=HEADERS,
     )
+
+
+# These methods are previews only. No provider URLs, scripts or form submissions.
+OTHER_METHODS = Path(__file__).with_name("providers.html").read_text(encoding="utf-8")
+
+
+def sign_in(
+    title: str, action: str, csrf: str, inputs: str, links: str, *, error: ApiError | None = None, desktop: bool = False,
+) -> HTMLResponse:
+    messages = DESKTOP_FORM_ERRORS if desktop else WEB_ERRORS
+    notice = f'<p role="alert">{messages[error.code]}</p>' if error else ""
+    submit = "登录并授权" if desktop else "登录"
+    email_form = form(action, csrf, inputs, submit)
+    cancel = form(action + "/cancel", csrf, "", "取消") if desktop else ""
+    content = (
+        '<div class="methods" role="radiogroup" aria-label="登录方式">'
+        '<label><input type="radio" name="method" value="email" checked>邮箱密码</label>'
+        '<label><input type="radio" name="method" value="phone">手机号验证码</label></div>'
+        f'<div class="by-email">{notice}{email_form}</div>'
+        '<div class="by-phone"><p>短信服务暂未开通，请使用邮箱密码登录。</p>'
+        '<input type="tel" placeholder="请输入手机号" aria-label="手机号" disabled>'
+        '<div class="code-row"><input placeholder="请输入验证码" aria-label="验证码" disabled>'
+        '<button type="button" disabled>发送验证码</button></div>'
+        f'<button type="button" disabled>{submit}</button></div>'
+        + OTHER_METHODS
+    )
+    response = page(title, content, error.status if error else 200, links=f"<nav>{links}{cancel}</nav>")
+    if error:
+        response.headers.update(error.headers or {})
+    return response
 
 
 def browser_cookie(response: HTMLResponse, request: Request, value: str) -> None:
@@ -96,7 +126,8 @@ def browser_cookie(response: HTMLResponse, request: Request, value: str) -> None
 
 
 def problem(exc: ApiError) -> HTMLResponse:
-    response = page("请求未完成", f"<p>{escape(exc.message)}</p><a href=\"/account/login\">返回登录</a>", exc.status)
+    message = WEB_ERRORS.get(exc.code, "操作暂时无法完成，请稍后重试。")
+    response = page("请求未完成", f'<p role="alert">{message}</p><a href="/account/login">返回登录</a>', exc.status)
     response.headers.update(exc.headers or {})
     return response
 
@@ -129,7 +160,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
 
     def show(request: Request, title: str, action: str, inputs: str, button: str, links: str = "") -> HTMLResponse:
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
-        response = page(title, form(action, csrf, inputs, button) + links)
+        response = page(title, form(action, csrf, inputs, button), links=links)
         browser_cookie(response, request, csrf)
         return response
 
@@ -159,22 +190,29 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
 
     def authorize_form(flow: UUID, csrf: str, *, email_value: str = "", error: ApiError | None = None) -> HTMLResponse:
         action = f"/oauth/authorize/{flow}"
-        notice = f'<p role="alert">{DESKTOP_FORM_ERRORS[error.code]}</p>' if error else ""
-        inputs = field("email", "邮箱", "email", email_value[:320], "email") + password
-        response = page(
-            "授权桌面客户端",
-            notice + form(action, csrf, inputs, "登录并授权") + form(action + "/cancel", csrf, "", "取消")
-            + f'<nav><a href="/account/register?desktop_flow={flow}" target="_blank" rel="noopener">创建账号</a>'
-            + f'<a href="/account/recover?desktop_flow={flow}" target="_blank" rel="noopener">忘记密码</a></nav>',
-            error.status if error else 200,
+        return sign_in(
+            "授权桌面客户端", action, csrf,
+            field("email", "邮箱", "email", email_value[:320], "email") + password,
+            f'<a href="/account/register?desktop_flow={flow}" target="_blank" rel="noopener">创建账号</a>'
+            f'<a href="/account/recover?desktop_flow={flow}" target="_blank" rel="noopener">忘记密码</a>',
+            error=error, desktop=True,
         )
-        if error:
-            response.headers.update(error.headers or {})
-        return response
 
     email = field("email", "邮箱", "email", autocomplete="email")
     password = field("password", "密码", "password", autocomplete="current-password")
     new_password = field("password", "新密码（至少 12 个字符）", "password", autocomplete="new-password")
+
+    @router.get("/")
+    def home():
+        return RedirectResponse("/account", status_code=303, headers=HEADERS)
+
+    @router.get("/account/grain.webp")
+    def grain():
+        return FileResponse(Path(__file__).with_name("grain.webp"), media_type="image/webp")
+
+    @router.get("/account/halftone.webp")
+    def halftone():
+        return FileResponse(Path(__file__).with_name("halftone.webp"), media_type="image/webp")
 
     @router.get("/account/zeroth.svg")
     def logo():
@@ -204,29 +242,27 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
         with auth.sessions() as db:
             context = read_context(db, account)
-        enterprise = ""
-        for membership in context.memberships:
-            departments = "、".join(escape(dept.name) for dept in membership.departments)
-            role = "企业管理员" if membership.role == "admin" else "员工"
-            status = " · 已停用" if membership.status == "suspended" else ""
-            enterprise += (
-                f"<p><strong>{escape(membership.tenant_name)}</strong> · {role}{status}</p>"
-                + (f"<p>部门：{departments}</p>" if departments else "")
-            )
-        scopes = f'<div class="spaces"><p><strong>{escape(account.email)}</strong></p><p>个人空间</p>{enterprise}</div>'
-        operations = '<a href="/ops">平台运营</a>' if "platform.tenants.manage" in context.platform_permissions else ""
-        management = "".join(
-            f'<a href="/enterprise/{membership.tenant_id}">企业管理</a>'
-            for membership in context.memberships if "tenant.departments.manage" in membership.permissions
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        logout = form("/account/logout", csrf, "", "退出登录")
+        response = account_page(account.email, context, logout)
+        browser_cookie(response, request, csrf)
+        return response
+
+    def login_form(request: Request, operator: bool, address: str = "", error: ApiError | None = None):
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        destination = field("next", "", "hidden", "ops") if operator else ""
+        inputs = field("email", "邮箱", "email", address[:320], "email") + password + destination
+        response = sign_in(
+            "登录平台运营" if operator else "登录", "/account/login", csrf, inputs,
+            '<a href="/account/recover">忘记密码</a><span>还没有账号？ <a href="/account/register">注册账号</a></span>',
+            error=error,
         )
-        links = f'<nav class="destinations">{operations}{management}<a href="/join">接受企业邀请</a></nav>'
-        return show(request, "你的账号", "/account/logout", scopes + links, "退出登录")
+        browser_cookie(response, request, csrf)
+        return response
 
     @router.get("/account/login")
     def login_page(request: Request):
-        destination = field("next", "", "hidden", "ops") if request.query_params.get("next") == "ops" else ""
-        return show(request, "登录平台运营" if destination else "登录", "/account/login", email + password + destination, "登录",
-                    '<nav><a href="/account/register">注册</a><a href="/account/recover">忘记密码</a></nav>')
+        return login_form(request, request.query_params.get("next") == "ops")
 
     @router.get("/account/register")
     def register_page(request: Request, desktop_flow: str | None = None):
@@ -241,17 +277,26 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                     return_link(route) or '<nav><a href="/account/login">返回登录</a></nav>')
 
     @router.get("/account/reset")
-    def reset_page(request: Request, token: str, desktop_flow: str | None = None):
-        parsed(ResetRequest, {"token": token, "password": "placeholder password"})
+    def reset_page(request: Request, token: str = "", desktop_flow: str | None = None):
+        try:
+            parsed(ResetRequest, {"token": token, "password": "placeholder password"})
+        except ApiError as exc:
+            return problem(exc)
         route = desktop_return(request, desktop_flow)
         return show(request, "重置密码", "/account/reset", field("token", "", "hidden", token)
                     + new_password + flow_field(route), "更新密码", return_link(route))
 
     @router.get("/oauth/authorize")
-    def authorize(request: Request, client_id: str, redirect_uri: str, state: str,
-                  code_challenge: str, code_challenge_method: str):
-        validate_request(client_id, redirect_uri, state, code_challenge, code_challenge_method)
-        allow_attempt(auth.sessions, (f"authorize:ip:{client_ip(request)}", 30))
+    def authorize(request: Request, client_id: str = "", redirect_uri: str = "", state: str = "",
+                  code_challenge: str = "", code_challenge_method: str = ""):
+        try:
+            validate_request(client_id, redirect_uri, state, code_challenge, code_challenge_method)
+            allow_attempt(auth.sessions, (f"authorize:ip:{client_ip(request)}", 30))
+        except ApiError as exc:
+            message = WEB_ERRORS[exc.code]
+            response = page("无法发起授权", f'<p role="alert">{message}</p>', exc.status)
+            response.headers.update(exc.headers or {})
+            return response
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
         flow = desktop.begin(redirect_uri, state, code_challenge, csrf)
         response = authorize_form(flow, csrf)
@@ -304,6 +349,8 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 return page("密码已更新", return_link(route, desktop_flow) or '<a href="/account/login">使用新密码登录</a>')
             raise ApiError(404, "not_found", "页面不存在")
         except ApiError as exc:
+            if operation == "login" and exc.code in WEB_ERRORS:
+                return login_form(request, values.get("next") == "ops", values.get("email", ""), exc)
             return problem(exc)
 
     @router.post("/account/{operation}")
