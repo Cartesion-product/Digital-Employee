@@ -2,7 +2,7 @@
 
 from html import escape
 from secrets import token_urlsafe
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
@@ -12,13 +12,14 @@ from starlette.concurrency import run_in_threadpool
 
 from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, field, form, posted
 from ..auth.service import AuthService
-from ..catalog import ModelChange, ModelRate, NewModel, PlatformModel, Rate, Rename, manage
+from ..catalog import ModelChange, ModelRate, PlatformModel, Rate, Rename, manage
 from ..errors import ApiError
+from ..inference import forward, prepare
+from ..tasks import PersonalSpace, StartTask, start_task
 from .console import badge, icon, metrics, shell
 from .management import require_operator
+from .model_editor import ROOT, configuration, editor
 from .portal import problem
-
-ROOT = "/ops/models"
 
 
 def hidden(key, value):
@@ -38,7 +39,8 @@ def model_row(model, rates, csrf):
     status = badge("默认模型", "pending") if model.is_default else (
         badge("已上架", "active") if model.active else badge("未上架", "inactive")
     )
-    rename = form(f"{path}/rename", csrf, revision + field("label", "展示名称", value=model.label), "保存名称")
+    edit = f'<a class="button" href="{path}/edit">编辑配置</a>'
+    trial = form(f"{path}/test", csrf, revision, "确认试运行")
     current = rates[0] if rates else None
     inputs = "".join(
         f'<label>{title}积分<input type="number" name="{key}" min="0" step="0.0001" required '
@@ -51,11 +53,14 @@ def model_row(model, rates, csrf):
         for rate in rates
     )
     return (
-        f'<tr><td>{label}<code>{escape(model.code)}</code></td><td>{status}</td>'
+        f'<tr><td>{label}<code>{escape(model.code)}</code></td>'
+        f'<td>{escape(model.provider)}<code>{escape(model.upstream_model)}</code></td><td>{status}</td>'
         f'<td>{f"{current.input_points} / {current.output_points}" if current else "未配置"}'
         f'<details><summary>设置费率</summary>{preview}{history}</details></td>'
-        f'<td><div class="inline-actions">{controls}</div>'
-        f'<details><summary>编辑名称</summary>{rename}</details></td></tr>'
+        f'<td><div class="inline-actions">{edit}{controls}</div>'
+        f'<div class="inline-actions"><details><summary>试运行</summary>'
+        f'<p>使用已保存的配置发送一次简短请求，可能产生上游费用。</p>{trial}</details>'
+        f'<a href="/ops/calls?model={model.code}">查看调用 →</a></div></td></tr>'
     )
 
 
@@ -65,9 +70,9 @@ def model_routes(auth: AuthService) -> APIRouter:
     def account(request: Request):
         return auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
 
-    def failure(exc):
+    def failure(exc, *, target="models"):
         if exc.status in (401, 403):
-            return problem(exc)
+            return problem(exc, target=target)
         return shell("模型管理", f'<p role="alert">{escape(exc.message)}</p><a href="{ROOT}">返回模型管理</a>',
                      exc.status, active="models")
 
@@ -85,34 +90,99 @@ def model_routes(auth: AuthService) -> APIRouter:
                 for rate in db.scalars(select(ModelRate).order_by(ModelRate.revision.desc())):
                     history.setdefault(rate.model_id, []).append(rate)
                 rows = "".join(model_row(m, history.get(m.id, []), csrf) for m in models
-                               if q.strip().casefold() in (m.code + " " + m.label).casefold())
+                               if q.strip().casefold() in " ".join((m.code, m.label, m.provider, m.upstream_model)).casefold())
                 active = sum(m.active for m in models)
         except ApiError as exc:
             return failure(exc)
         stats = metrics(("models", "全部模型", len(models)), ("active", "已上架", active),
                         ("pause", "未上架", len(models) - active))
-        create = form(ROOT, csrf, field("code", "百炼模型标识") + field("label", "展示名称"), "添加模型")
         response = shell(
             "模型管理",
-            stats + '<div class="columns"><section><div class="row"><h2>模型目录</h2>'
-            f'<form class="search"><input name="q" aria-label="搜索模型" placeholder="搜索名称或标识" value="{escape(q)}">'
-            '<button>搜索</button></form></div>'
-            '<div class="table-wrap"><table><thead><tr><th>模型名称</th><th>供应状态</th>'
+            stats + '<section><div class="row"><h2>模型目录</h2>'
+            f'<form class="search"><input name="q" aria-label="搜索模型" placeholder="名称、服务商或标识" value="{escape(q)}">'
+            f'<button>搜索</button></form><a class="button primary" href="{ROOT}/new">{icon("plus")}添加模型</a></div>'
+            '<div class="table-wrap"><table><thead><tr><th>模型名称 / 平台标识</th><th>服务商 / 上游模型</th><th>供应状态</th>'
             '<th>输入 / 输出积分</th><th>管理</th></tr></thead>'
-            f'<tbody>{rows or "<tr><td colspan=4>没有匹配的模型</td></tr>"}</tbody></table></div>'
-            '<p class="quiet">费率单位为积分 / 百万 Token。当前只保存规则版本，暂不扣费。</p></section>'
-            f'<section class="panel"><h2>{icon("plus")}添加模型</h2><p>供应方为阿里云百炼。请确认服务已开通对应模型。'
-            f'新模型保存后处于未上架状态。</p>{create}</section></div>',
+            f'<tbody>{rows or "<tr><td colspan=5>没有匹配的模型</td></tr>"}</tbody></table></div>'
+            '<p class="quiet">费率单位为积分 / 百万 Token。当前只保存规则版本，暂不扣费。</p></section>',
             active="models", email=actor.email,
-            description="个人和企业空间共用上架目录。调整默认模型前，请确认新模型已可用。",
+            description="管理模型接入、推理参数和积分费率。企业可在上架范围内分配使用权限。",
         )
         browser_cookie(response, request, csrf)
         return response
 
+    @router.get("/new")
+    @router.get("/{model_id}/edit")
+    def edit(request: Request, model_id: UUID | None = None):
+        try:
+            actor = account(request)
+            csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+            with auth.sessions() as db:
+                require_operator(db, actor.id)
+                model = db.get(PlatformModel, model_id) if model_id else None
+                if model_id and not model:
+                    raise ApiError(404, "model_not_found", "模型不存在。")
+                response = editor(actor, csrf, model)
+            browser_cookie(response, request, csrf)
+            return response
+        except ApiError as exc:
+            return failure(exc, target="models" if model_id else "new_model")
+
+    def configure(request, model_id, values):
+        actor = account(request)
+        try:
+            with auth.sessions.begin() as db:
+                require_operator(db, actor.id)
+                body = configuration(values, model_id is not None)
+                manage(db, actor.id, request.state.request_id, model_id, body)
+        except ApiError as exc:
+            if exc.status != 422 and exc.code != "duplicate_model":
+                raise
+            with auth.sessions() as db:
+                require_operator(db, actor.id)
+                model = db.get(PlatformModel, model_id) if model_id else None
+                if model_id and (not model or str(model.revision) != values.get("revision")):
+                    raise ApiError(409, "model_changed", "模型已变更，请刷新后重试。") from None
+                return editor(actor, request.cookies[BROWSER_COOKIE], model, values=values, error=exc)
+        return RedirectResponse(ROOT, status_code=303, headers=HEADERS)
+
+    @router.post("")
+    @router.post("/{model_id}/configuration")
+    async def save_configuration(request: Request, model_id: UUID | None = None):
+        try:
+            return await run_in_threadpool(configure, request, model_id, await posted(request, limit=24))
+        except ApiError as exc:
+            return failure(exc)
+
+    def trial(request, model_id, values):
+        actor = account(request)
+        with auth.sessions.begin() as db:
+            require_operator(db, actor.id)
+            model = db.get(PlatformModel, model_id)
+            if not model or str(model.revision) != values.get("revision"):
+                raise ApiError(409, "model_changed", "模型已变更，请刷新后重试。")
+            task = start_task(db, actor, StartTask(request_id=uuid4(), space=PersonalSpace(kind="personal")))
+            db.expunge(model)
+        body = {"messages": [{"role": "user", "content": "连接测试，请只回复 OK。"}], "max_tokens": 16}
+        ref = request.state.request_id
+        try:
+            forward(auth.sessions, ref, task.task_id, model, prepare(body, model), False, is_test=True)
+        except ApiError as exc:
+            if exc.code not in ("models_disabled", "model_unavailable"):
+                raise
+        return RedirectResponse(f"/ops/calls/{ref}", status_code=303, headers=HEADERS)
+
+    @router.post("/{model_id}/test")
+    async def test_saved_model(request: Request, model_id: UUID):
+        try:
+            return await run_in_threadpool(trial, request, model_id, await posted(request))
+        except ApiError as exc:
+            return failure(exc)
+
     def apply(request, model_id, values):
         actor = account(request)
         operation = request.url.path.rsplit("/", 1)[-1]
-        schema = {"preview": Rate, "rates": Rate, "rename": Rename}.get(operation, ModelChange if model_id else NewModel)
+        schema = {"preview": Rate, "rates": Rate, "rename": Rename}.get(operation, ModelChange)
         try:
             body = schema.model_validate(values)
         except ValidationError:
@@ -134,12 +204,11 @@ def model_routes(auth: AuthService) -> APIRouter:
             manage(db, actor.id, request.state.request_id, model_id, body)
         return RedirectResponse(ROOT, status_code=303, headers=HEADERS)
 
-    @router.post("")
     @router.post("/{model_id}")
     @router.post("/{model_id}/rename")
     @router.post("/{model_id}/preview")
     @router.post("/{model_id}/rates")
-    async def save(request: Request, model_id: UUID | None = None):
+    async def save(request: Request, model_id: UUID):
         try:
             return await run_in_threadpool(apply, request, model_id, await posted(request))
         except ApiError as exc:

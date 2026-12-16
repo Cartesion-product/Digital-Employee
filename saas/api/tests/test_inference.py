@@ -1,3 +1,4 @@
+import json
 from io import BytesIO
 from uuid import uuid4
 
@@ -6,8 +7,10 @@ from test_auth import auth_client, bearer, credentials, login
 
 
 class Stream(BytesIO):
-    def getheader(self, name, default):
-        return "text/event-stream"
+    status = 200
+
+    def getheader(self, name, default=None):
+        return "text/event-stream" if name == "Content-Type" else default
 
 
 def test_catalog_and_bound_stream(auth_client, monkeypatch):
@@ -17,9 +20,12 @@ def test_catalog_and_bound_stream(auth_client, monkeypatch):
     headers = bearer(login(client)["access_token"])
     calls = []
 
-    def send(payload=None):
-        calls.append(payload)
-        return Stream(b"data: ok\n\ndata: [DONE]\n\n")
+    monkeypatch.setenv("SAAS_MODEL_ORIGIN", "https://service.example/v1")
+    monkeypatch.setenv("SAAS_MODEL_KEY", "example-model-key")
+
+    def send(url, key, timeout, data):
+        calls.append(json.loads(data))
+        return Stream(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
 
     monkeypatch.setattr(inference, "upstream", send)
     result = client.get("/api/v1/models", headers=headers)

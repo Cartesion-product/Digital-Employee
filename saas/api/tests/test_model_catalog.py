@@ -18,7 +18,8 @@ def test_operator_controls_catalog_and_rates(auth_client, organization):
     web_login(client, "admin@example.com")
     assert client.get(path).status_code == 403
     csrf = hidden(client.get("/account"), "csrf")
-    data = {"code": "new-model", "label": "企业模型"}
+    data = {"code": "new-model", "label": "企业模型", "provider": "测试服务", "upstream_model": "remote-v2",
+            "base_url": "https://models.example.com/v1", "api_key": "test-key-not-real"}
     assert client.post(path, data={**data, "csrf": csrf}).status_code == 403
     web_login(client, "operator@example.com")
     csrf = hidden(client.get(path), "csrf")

@@ -1,3 +1,4 @@
+import base64
 import os
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from sqlalchemy.engine import make_url
 
 @pytest.fixture
 def empty_database(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SAAS_DATA_KEY", base64.b64encode(os.urandom(32)).decode())
     value = os.environ.get("SAAS_TEST_DATABASE_URL")
     if not value:
         pytest.fail("Set SAAS_TEST_DATABASE_URL to the dedicated PostgreSQL test server.")

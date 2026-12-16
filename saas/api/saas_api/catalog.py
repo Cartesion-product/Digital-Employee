@@ -7,10 +7,12 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .errors import ApiError
 from .models import Base
+from .providers import Configuration, update_connection
 from .organizations.management import audit, get_tenant, require_member, require_operator
 from .organizations.models import Membership, Tenant
 
@@ -28,6 +30,12 @@ class PlatformModel(Base):
     active: Mapped[bool] = mapped_column(default=False)
     is_default: Mapped[bool] = mapped_column(default=False)
     revision: Mapped[int] = mapped_column(default=1)
+    provider: Mapped[str] = mapped_column(String(80))
+    upstream_model: Mapped[str] = mapped_column(String(200))
+    base_url: Mapped[str | None] = mapped_column(String(512))
+    key_ciphertext: Mapped[bytes | None]
+    timeout: Mapped[int]
+    parameters: Mapped[dict] = mapped_column(JSONB)
 
 
 class ModelRate(Base):
@@ -49,9 +57,12 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Price = Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=4)]
 
 
-class NewModel(BaseModel):
+class NewModel(Configuration):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")]
-    label: Label
+
+
+class EditModel(Configuration):
+    revision: int
 
 
 class ModelChange(BaseModel):
@@ -85,9 +96,11 @@ def available_models(db: Session, actor: UUID, tenant_id: UUID | None) -> list[P
     return choices(db, tenant, require_member(db, tenant, actor, "model.invoke"))
 
 
-def require_model(available: list[PlatformModel], code: str) -> None:
-    if not any(item.code == code for item in available):
-        raise ApiError(422, "model_denied", "此模型已下架或超出可用范围，请重新选择。")
+def require_model(available: list[PlatformModel], code: str) -> PlatformModel:
+    for item in available:
+        if item.code == code:
+            return item
+    raise ApiError(422, "model_denied", "此模型已下架或超出可用范围，请重新选择。")
 
 
 class Policy(BaseModel):
@@ -119,14 +132,17 @@ def set_policy(db: Session, actor: UUID, tenant_id: UUID, member_id: UUID | None
               scope.id, request_id, reason=f"v{scope.model_revision} · {body.mode} · {len(codes or [])}")
 
 
-def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, body: NewModel | ModelChange | Rename | Rate):
+def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, body: NewModel | EditModel | ModelChange | Rename | Rate):
     require_operator(db, actor)
     # Serialize rare administrative writes, including a concurrent change of default.
     db.execute(text("LOCK TABLE platform_models IN SHARE ROW EXCLUSIVE MODE"))
     if isinstance(body, NewModel):
         if db.scalar(select(PlatformModel.id).where(PlatformModel.code == body.code)):
             raise ApiError(409, "duplicate_model", "模型标识已存在，请在原记录中修改或重新上架。")
-        model = PlatformModel(code=body.code, label=body.label)
+        model = PlatformModel(code=body.code)
+        if not body.api_key.get_secret_value():
+            raise ApiError(422, "key_required", "新增模型请填写 API 密钥。")
+        update_connection(model, body)
         db.add(model)
         db.flush()
         action = "created"
@@ -137,7 +153,10 @@ def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, bod
         if model.revision != body.revision:
             raise ApiError(409, "model_changed", "模型已变更，请刷新后重试。")
         model.revision += 1
-        if isinstance(body, Rate):
+        if isinstance(body, EditModel):
+            update_connection(model, body)
+            action = "configured"
+        elif isinstance(body, Rate):
             db.add(ModelRate(model_id=model.id, revision=model.revision,
                              input_points=body.input_points, output_points=body.output_points))
             action = "rate_saved"

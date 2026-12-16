@@ -28,6 +28,7 @@ ICONS = {
     "models": "M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5",
     "tenants": "M3 21h18M5 21V4h10v17M15 9h4v12M9 8h2m-2 4h2m-2 4h2",
     "users": "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 3 0 7m1 4q5 1 5 6",
+    "calls": "M2 12h5l3-9 4 18 3-9h5",
     "audit": "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
     "departments": "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4",
     "invitations": "M3 5h18v14H3zM3 6l9 7 9-7",
@@ -36,7 +37,8 @@ ICONS = {
     "pause": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M10 9v6m4-6v6",
     "plus": "M5 12h14M12 5v14",
 }
-OPS = {"tenants": ("企业管理", "tenants"), "users": ("账号管理", "users"), "models": ("模型管理", "models"), "audit": ("运营审计", "audit")}
+OPS = {"tenants": ("企业管理", "tenants"), "users": ("账号管理", "users"), "models": ("模型管理", "models"),
+       "calls": ("模型调用", "calls"), "audit": ("运营审计", "audit")}
 ENTERPRISE = {
     "departments": ("部门管理", "departments"),
     "members": ("成员管理", "users"),
@@ -126,7 +128,7 @@ def shell(
     area = "企业管理" if tenant_id else "平台运营"
     groups = (
         {"组织管理": ("departments", "members", "invitations"), "模型与资源": ("models", "skills", "connectors", "agents")}
-        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "audit")}
+        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "audit")}
     )
     if status == 403:
         root = "/account"

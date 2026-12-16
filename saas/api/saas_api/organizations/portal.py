@@ -39,6 +39,8 @@ AUDIT_LABELS = {
     "model.default": "设为默认模型",
     "model.rate_saved": "保存模型费率",
     "model.renamed": "修改模型名称",
+    "model.configured": "更新模型配置",
+    "model.call_viewed": "查看模型调用原文",
 }
 OPERATION_ERRORS = {
     "invalid_request": "请核对企业名称与管理员邮箱。",
@@ -50,12 +52,14 @@ OPERATION_ERRORS = {
     "invitation_sending": "邮件正在发送，请稍后刷新查看结果。",
     "operator_protected": "运营账号不能在此处停用。",
     "user_not_found": "找不到此账号。",
+    "call_missing": "没有找到这次模型调用。",
+    "vault_unavailable": "无法读取原文，请检查服务端数据加密密钥。",
 }
 
 
-def problem(exc: ApiError):
+def problem(exc: ApiError, *, target="ops"):
     if exc.status == 401:
-        return RedirectResponse("/account/login?next=ops", status_code=303, headers=HEADERS)
+        return RedirectResponse(f"/account/login?next={target}", status_code=303, headers=HEADERS)
     fallback = "当前账号没有平台运营权限。" if exc.status == 403 else "操作未完成，请重试。"
     message = OPERATION_ERRORS.get(exc.code, fallback)
     back = '<a href="/account">返回账号设置</a>' if exc.status == 403 else '<a href="/ops/tenants">返回企业列表</a>'
@@ -316,7 +320,7 @@ def portal_routes(auth: AuthService, tenants: PlatformTenants) -> APIRouter:
             rows = '<tr><td colspan="6">' + empty("audit", "没有匹配的记录", "请检查企业编号和对象编号。") + "</td></tr>"
         return shell(
             "运营审计",
-            filters + '<div class="table-wrap"><table><thead><tr><th>时间（UTC）</th><th>操作人</th>'
+            '<a class="button" href="/ops/calls">查看模型调用 →</a>' + filters + '<div class="table-wrap"><table><thead><tr><th>时间（UTC）</th><th>操作人</th>'
             "<th>操作与原因</th><th>企业</th><th>对象</th><th>请求编号</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></div>{more(AUDIT, data.next_cursor, tenant_id=tenant_id, object_id=object_id)}", active="audit", email=actor.email,
             description="按企业或操作对象查看平台运营记录。",

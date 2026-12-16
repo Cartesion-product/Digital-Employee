@@ -263,3 +263,31 @@ pre { background: var(--tint) }
   .switches { gap: 16px }
   .inline-actions :is(button,.button) { min-height: 40px }
 }
+
+.primary { background: var(--ink); color: var(--canvas); border-color: var(--ink) }
+.primary:hover { background: var(--accent); color: var(--canvas) }
+.back { display: inline-block; margin-top: 12px; font-size: 13px }
+.badge.failed { color: var(--bad) }
+.model-editor { gap: 34px }
+.model-editor h2 small { font: 16px var(--display); padding: 3px 7px; color: var(--accent); background: var(--tint) }
+.model-editor label small { color: var(--sub); font-size: 12px; font-weight: 400 }
+.model-editor input[readonly] { border-style: dashed; color: var(--sub) }
+.model-editor label + .quiet { margin-top: 6px }
+.parameter-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 20px }
+.editor-end { border-top: 1px solid var(--line); padding-top: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px }
+.inline-actions details[open] { max-width: min(260px,100%) }
+.inline-actions details p { color: var(--sub) }
+.editor-end span { margin-right: auto; font-size: 13px; color: var(--sub) }
+.call-meta { grid-template-columns: repeat(3,minmax(0,1fr)); font-size: 14px }
+.call-meta > div + div { border: none; padding: 0 }
+.call-body { border-top: 1px solid var(--line); padding-top: 8px }
+.call-body summary { font-size: 15px; font-weight: 550 }
+.call-body pre { max-height: 480px; overflow: auto; font: 13px/1.7 Consolas, monospace; padding: 18px }
+@media (max-width: 990px) { .call-meta { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+@media (max-width: 580px) {
+  .call-meta { grid-template-columns: minmax(0,1fr) }
+  .editor-end span { width: 100% }
+  .model-editor .parameter-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px 12px }
+  .parameter-grid small { min-height: 2.8em }
+  .parameter-grid label { align-content: end }
+}

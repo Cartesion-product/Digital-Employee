@@ -23,6 +23,9 @@ from .service import AuthService
 
 BROWSER_COOKIE = "hermes_browser"
 SESSION_COOKIE = "hermes_web"
+LOGIN_DESTINATIONS = {
+    "ops": "/ops/tenants", "models": "/ops/models", "new_model": "/ops/models/new", "calls": "/ops/calls",
+}
 DESKTOP_FORM_ERRORS = {
     "account_disabled": "此账号已停用，请联系平台运营人员。",
     "invalid_request": "请输入有效的邮箱地址和密码。",
@@ -132,8 +135,8 @@ def problem(exc: ApiError) -> HTMLResponse:
     return response
 
 
-async def posted(request: Request, *, repeated: str | None = None) -> dict:
-    max_fields = 205 if repeated == "codes" else 25 if repeated else 5
+async def posted(request: Request, *, repeated: str | None = None, limit: int = 5) -> dict:
+    max_fields = 205 if repeated == "codes" else 25 if repeated else limit
     async with request.form(max_fields=max_fields) as data:
         fields = data.multi_items()
         body = dict(data)
@@ -248,12 +251,12 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
         browser_cookie(response, request, csrf)
         return response
 
-    def login_form(request: Request, operator: bool, address: str = "", error: ApiError | None = None):
+    def login_form(request: Request, target: str, address: str = "", error: ApiError | None = None):
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
-        destination = field("next", "", "hidden", "ops") if operator else ""
+        destination = field("next", "", "hidden", target) if target in LOGIN_DESTINATIONS else ""
         inputs = field("email", "邮箱", "email", address[:320], "email") + password + destination
         response = sign_in(
-            "登录平台运营" if operator else "登录", "/account/login", csrf, inputs,
+            "登录平台运营" if destination else "登录", "/account/login", csrf, inputs,
             '<a href="/account/recover">忘记密码</a><span>还没有账号？ <a href="/account/register">注册账号</a></span>',
             error=error,
         )
@@ -262,7 +265,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
 
     @router.get("/account/login")
     def login_page(request: Request):
-        return login_form(request, request.query_params.get("next") == "ops")
+        return login_form(request, request.query_params.get("next", ""))
 
     @router.get("/account/register")
     def register_page(request: Request, desktop_flow: str | None = None):
@@ -316,7 +319,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 credentials = parsed(Credentials, values)
                 login_limit(auth, request, credentials.email)
                 tokens = auth.login(credentials, client="web")
-                destination = "/ops/tenants" if values.get("next") == "ops" else "/account"
+                destination = LOGIN_DESTINATIONS.get(values.get("next"), "/account")
                 response = RedirectResponse(destination, status_code=303, headers=HEADERS)
                 response.set_cookie(SESSION_COOKIE, tokens.access_token, httponly=True,
                                     secure=request.url.scheme == "https", samesite="lax", max_age=900)
@@ -350,7 +353,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
             raise ApiError(404, "not_found", "页面不存在")
         except ApiError as exc:
             if operation == "login" and exc.code in WEB_ERRORS:
-                return login_form(request, values.get("next") == "ops", values.get("email", ""), exc)
+                return login_form(request, values.get("next", ""), values.get("email", ""), exc)
             return problem(exc)
 
     @router.post("/account/{operation}")
