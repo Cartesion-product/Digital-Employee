@@ -45,6 +45,8 @@
 
 **同日交付**　`3780211d` · 迁移 `0011_model_calls`。运营端可[配置模型](http://127.0.0.1:8012/ops/models)、试运行并按次查看[调用审计](http://127.0.0.1:8012/ops/calls)。支持多家兼容 OpenAI Chat Completions 的服务，旧百炼配置与默认模型保留。[Web 验收](saas/docs/web-admin.md#多服务商模型与调用审计--2026-12-16) · [后端契约](saas/docs/backend.md#模型路由和调用审计--2026-12-16)。
 
+**M10 分页复核 · 2026-12-16**　修复发布历史和员工目录在发布时间与 UUID 排序不一致时翻页漏项或重复的问题。排序统一为 `created_at DESC, id DESC`，游标只接受当前租户发布记录。隔离 PostgreSQL 下的回归覆盖错序 ID 和逐条翻页。专项 8 项、API 全量 56 项通过，迁移检查无差异。详情见[后端契约](saas/docs/backend.md#m10-发布契约)和[验收日志](#验收日志)。
+
 **同日交付**　Zeroth AI [Web 中文主题与登录方式](saas/docs/web-admin.md#中文界面验收--2026-12-16)已完成。打开[首页](http://127.0.0.1:8012/)或[运营入口](http://127.0.0.1:8012/ops)使用邮箱密码登录。短信暂未接通，GitHub、微信、QQ 入口暂未开放。
 
 **下一项 M11 · 桌面企业目录与选择安装**
@@ -115,6 +117,7 @@
 | 2026-12-16 | M03、M04、M06、M07、M09 · Web 中文主题与登录方式已完成 | `0ee485e5`，见 [Web 验收路径](saas/docs/web-admin.md#中文界面验收--2026-12-16)。Edge 与隔离 PostgreSQL 实测邮箱登录、授权重试和取消、导航折叠、外观记忆、角色权限、模型费率与员工分配、助手草稿和预览。覆盖 320 至 1440 像素宽度及禁用脚本登录。 | `saas/api` 下 `uv run --locked --env-file .env python -m pytest -q` 44 项通过，Windows 的 Lefthook 引号解析失败，手动运行同一组 Ruff 和 shims 检查通过。无迁移，仍为 `0010_resources`。短信、GitHub、微信、QQ 不发请求。下一项 M10。 |
 | 2026-12-16 | M16 前置 · 多服务商模型配置与逐次调用审计 | `3780211d`，迁移 `0011_model_calls`。Edge、隔离 PostgreSQL 和模拟上游实测新增编辑、试运行、上架、费率、员工分配、调用筛选与详情、普通与流式结果、限流、断流及窄屏。自动化另验超时、取消、密钥加密、权限与查看审计。 | `saas/api` 下 `uv run --locked --env-file .env python -m pytest -q` 48 项通过。开发库升级完成，`alembic check` 无差异。Windows 引号问题导致钩子失败，手动运行 Ruff 与 shims 均通过。正式供应商联调、原文保留策略、积分结算待后续。下一项 M10。 |
 | 2026-12-16 | M10 · 已完成 · 部门发布、版本和受控下载 | `4484208d`，迁移 `0012_releases`。隔离 Edge 管理员发布销售部 v1 和 v2，核对新增写入工具与历史。员工下载 v1，ZIP 摘要与签名清单一致。调到财务部后目录清空、旧链接失效，调回后可见两版。撤回 v1 后只剩 v2。窄屏、失效提示与返回目录通过。 | `saas/api` 下 `uv run --locked --env-file .env python -m pytest -q` 55 项、M10 单独复跑 7 项通过，覆盖乙企业隔离、工具撤权、移除、并发重试、篡改、换钥、回滚。开发库执行 `alembic upgrade head`、`current` 和 `check`，无差异，8012 就绪。Windows 提交钩子引号解析报错，手动执行相同的 Ruff 和 shims 均通过。下一项 M11。 |
+| 2026-12-16 | M10 · 分页契约复核与修正 | `saas/api/saas_api/organizations/releases.py` 统一历史和目录的双键排序与游标过滤。回归将 UUID 顺序与发布时间刻意错开，逐条读取三版并核对顺序。`uv run --locked --env-file .env python -m pytest -q tests/test_releases.py` 8 项通过；API 全量 56 项通过；`alembic check` 无差异，当前版本 `0012_releases`。Ruff 未能运行，本机 0.12.0 无法解析仓库 `ruff.toml` 中由新版支持的规则。 | 无迁移。另修复一项遗留测试夹具类型/格式问题，并明确员工 Web 下载不等于桌面安装。仅提交本轮跟踪的后端、测试与三份设计文档，不纳入未跟踪 IDE 配置。下一项 M11，先实现 Electron 目录接口与本地校验，再补桌面呈现和 Profile 安装验收。 |
 
 **2026-12-15 文档复核**　删除 M08b1 后的多余空行，验收日志从仅显示 16 条恢复为 24 条，补齐 M09 任务卡、用户反馈和专项设计入口。复跑[第 6 节](#6-验证命令和统一演示数据)中资源库、模型权限及推理的 6 项测试，全部通过。`alembic current` 为 `0010_resources (head)`，`alembic check` 无差异。
 

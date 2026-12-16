@@ -186,7 +186,7 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 | --- | --- |
 | `POST T/agents/{template_id}/releases` | 需 `tenant.resources.manage`。带 `Idempotency-Key`，正文示例 `{"revision":1,"version":1,"changes":"销售部首版"}`。草稿修订须为当前修订，发布号从 1 连续递增，摘要 1 至 500 字。同租户、执行人、模板和请求键重试返回原结果，换内容或过期版本返回 409 |
 | `GET T/releases`、`POST T/releases/{id}/withdraw` | 管理员按 `template_id` 或 `department_id` 查历史，含发布人、摘要、可见范围和撤回时间。撤回作用于整个版本，重复操作返回原时间。部门页按有未撤回版本的模板去重计数，停用前须撤回关联版本 |
-| `GET T/catalog` | 需 `catalog.read`。返回授权范围内各未撤回版本的 `items` 和 `next_cursor`，可按 `template_id` 过滤。两个列表均支持 `cursor` 和 `limit`，默认 30，最大 100。员工列表不包含发布人 |
+| `GET T/catalog` | 需 `catalog.read`。返回授权范围内各未撤回版本的 `items` 和 `next_cursor`，可按 `template_id` 过滤。两个列表均支持 `cursor` 和 `limit`，默认 30，最大 100。按 `created_at DESC, id DESC` 稳定排序，游标定位到同租户发布记录后续位置。无效或其他租户的游标返回空页。员工列表不包含发布人 |
 | `GET T/releases/{id}/manifest`、`GET T/releases/{id}/download` | 分别返回签名 JSON 和私有 ZIP。下载响应带 `X-Content-SHA256`、附件名和禁止缓存标记。无权、停用或撤回的版本返回 404，已停用企业返回 403。校验失败返回 503，不发送内容 |
 | `GET T/release-keys` | 有效成员通过已认证的服务连接获取公钥表。键为原始公钥的 SHA-256 小写十六进制，值为原始 Ed25519 公钥的标准 Base64。生产使用可信 HTTPS 服务地址 |
 
@@ -194,4 +194,4 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 清单与 ZIP 分离。清单除签名外的所有字段按键递归排序，保留 Unicode、无空白分隔符，使用 UTF-8 编码，与 Python `json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))` 一致。Ed25519 签名以标准 Base64 保存到 `signature`。签名覆盖 ZIP 的 `bytes`、`sha256`、文件清单、标识与权限。根文件只允许 `SOUL.md` 与 `TASKS.md`，其余只允许 `skills/{技能资源 UUID}/{单层文件名}` 的 Markdown 和 txt。连接信息只存在于清单。服务端不读取个人 Profile。凭据格式过滤不能辨认任意自然语言中的私人信息，发布人仍需审核上传内容。
 
-[测试](../api/tests/test_releases.py)与未来桌面共用[合法和错误样例](fixtures/release-v1.json)。2026-12-16 全量 55 项、专项 7 项通过，含并发重放、写入后回滚、乙企业隔离、成员调岗和移除、撤回、依赖失效、密钥轮换及文件篡改。部署密钥和迁移见 [API 说明](../api/README.md#助手发布与签名)。
+[测试](../api/tests/test_releases.py)与未来桌面共用[合法和错误样例](fixtures/release-v1.json)。2026-12-16 全量 55 项、专项 7 项通过，含并发重放、写入后回滚、乙企业隔离、成员调岗和移除、撤回、依赖失效、密钥轮换及文件篡改。游标回归固定发布时间并逐条翻页，防止排序键与游标键不一致导致漏项或重复。部署密钥和迁移见 [API 说明](../api/README.md#助手发布与签名)。

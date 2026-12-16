@@ -1,6 +1,7 @@
 import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from os import urandom
@@ -257,11 +258,48 @@ def test_shared_release_v1_vectors():
 def test_private_file_and_stale_member_cannot_publish_or_download(auth_client, organization, draft):
     _, _, _, _, _, _, member = organization
     api, admin, path, *_ = draft
-    private = {**SKILL, "name": "资料", "manifest": ["SKILL.md", "MEMORY.md"],
-               "files": {**SKILL["files"], "MEMORY.md": "禁止发布的文件"}}
+    private_files: dict[str, str] = {"SKILL.md": "整理联系人", "MEMORY.md": "禁止发布的文件"}
+    private = {**SKILL, "name": "资料", "manifest": list(private_files), "files": private_files}
     error(auth_client.post(api + "/skills", headers=admin, json=private), 422, "private_file")
     staff = signed_in(auth_client, "employee@example.com")
     row = create(auth_client, admin, path + "/releases", FIRST)
     assert auth_client.patch(api + f"/members/{member}", headers=admin, json={"status": "removed"}).is_success
     assert auth_client.get(api + "/catalog", headers=staff).status_code == 404
     assert auth_client.get(api + "/releases/" + row["id"] + "/download", headers=staff).status_code == 404
+
+
+def test_release_pages_follow_creation_order_when_ids_do_not(auth_client, organization, draft):
+    engine, _, alpha, _, _, _, _ = organization
+    api, admin, path, *_ = draft
+    staff = signed_in(auth_client, "employee@example.com")
+    for version in range(1, 4):
+        create(auth_client, admin, path + "/releases", {**FIRST, "version": version})
+
+    created = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as db, db.begin():
+        rows = db.scalars(select(Release).where(Release.tenant_id == alpha)).all()
+        for row in rows:
+            row.created_at = created + timedelta(minutes=row.version)
+
+    def collect(url, headers):
+        items = []
+        cursor = None
+        while True:
+            params = {"limit": 1}
+            if cursor:
+                params["cursor"] = str(cursor)
+            page = auth_client.get(url, headers=headers, params=params).json()
+            items.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                return items
+            assert len(items) < 4
+
+    history_url = api + "/releases"
+    catalog_url = api + "/catalog"
+    expected_history = auth_client.get(history_url, headers=admin, params={"limit": 100}).json()["items"]
+    expected_catalog = auth_client.get(catalog_url, headers=staff, params={"limit": 100}).json()["items"]
+    assert [item["version"] for item in expected_history] == [3, 2, 1]
+    assert [item["version"] for item in expected_catalog] == [3, 2, 1]
+    assert [item["id"] for item in collect(history_url, admin)] == [item["id"] for item in expected_history]
+    assert [item["id"] for item in collect(catalog_url, staff)] == [item["id"] for item in expected_catalog]

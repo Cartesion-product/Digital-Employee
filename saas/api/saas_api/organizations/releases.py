@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Annotated
-from uuid import UUID, uuid7
+from uuid import UUID, uuid4
 
 from pydantic import StringConstraints, Field
-from sqlalchemy import and_, select
+from sqlalchemy import and_, false, or_, select
 
 from ..errors import ApiError
 from ..models import PasswordIdentity
@@ -42,6 +42,16 @@ def admin_summary(row, email):
     }
 
 
+def cursor_filter(query, db, tenant_id, cursor):
+    if not cursor:
+        return query
+    created_at = db.scalar(select(Release.created_at).where(Release.tenant_id == tenant_id, Release.id == cursor))
+    if created_at is None:
+        return query.where(false())
+    return query.where(or_(Release.created_at < created_at,
+                           and_(Release.created_at == created_at, Release.id < cursor)))
+
+
 def latest(library, template_id, before=None):
     query = select(Release).where(Release.tenant_id == library.tenant.id, Release.template_id == template_id)
     if before is not None:
@@ -62,7 +72,7 @@ def publish(library: Library, template_id, body: Publish, key):
         raise ApiError(409, "release_changed", "发布版本已更新，请重新预览草稿并检查权限变化。")
     skill_files = {}
     preview = library.preview(template_id, body.revision, skill_files=skill_files)
-    release_id = uuid7()
+    release_id = uuid4()
     manifest, payload = packages.build(skill_files, preview, tenant_id, release_id, body.version, body.changes)
     row = Release(id=release_id, tenant_id=tenant_id, template_id=template_id, version=body.version,
                   revision=body.revision, actor_id=library.actor, request_hash=fingerprint,
@@ -101,9 +111,8 @@ def history(library, template_id=None, department_id=None, cursor=None, limit=30
         query = query.join(ReleaseDepartment, ReleaseDepartment.release_id == Release.id).where(
             ReleaseDepartment.department_id == department_id
         )
-    if cursor:
-        query = query.where(Release.id < cursor)
-    rows = library.db.execute(query.order_by(Release.id.desc()).limit(limit + 1)).all()
+    query = cursor_filter(query, library.db, library.tenant.id, cursor)
+    rows = library.db.execute(query.order_by(Release.created_at.desc(), Release.id.desc()).limit(limit + 1)).all()
     current = live_resources(library.db, library.tenant.id, [r for r, _ in rows])
     return {"items": [{**admin_summary(r, email), "available": not r.withdrawn_at and active(r.manifest, current)}
                       for r, email in rows[:limit]],
@@ -169,13 +178,14 @@ class Catalog:
         return [row for row in rows if active(row.manifest, current)]
 
     def listing(self, template_id=None, cursor=None, limit=30):
-        query = self.query.order_by(Release.id.desc())
+        query = self.query
         if template_id:
             query = query.where(Release.template_id == template_id)
         items = []
         while len(items) <= limit:
-            page = query.where(Release.id < cursor) if cursor else query
-            rows = self.db.scalars(page.limit(limit + 1)).all()
+            page = cursor_filter(query, self.db, self.tenant.id, cursor)
+            rows = self.db.scalars(page.order_by(Release.created_at.desc(), Release.id.desc())
+                                   .limit(limit + 1)).all()
             items.extend(summary(row) for row in self.checked(rows))
             if len(rows) <= limit:
                 break
