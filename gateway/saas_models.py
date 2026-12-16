@@ -12,7 +12,7 @@ def _bridge():
     if not file:
         return None
     path = Path(file)
-    info = json.loads(path.read_text(encoding="utf-8"))
+    info = json.loads(path.read_text(encoding="utf-8-sig"))
     return path.parent, int(info["port"]), info["ticket"]
 
 

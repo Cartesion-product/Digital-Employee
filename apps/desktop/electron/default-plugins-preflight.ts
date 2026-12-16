@@ -5,7 +5,7 @@
  * (or `<launcher> --run-module hermes_cli.default_plugins ensure --json --timeout <secs>` for
  * PM-managed CLI launchers) using the exact same runtime and environment as `runGatewayEnsure`.
  *
- * Bounded (default 120 s on primary boot; 5 s on pooled local dials so they stay well inside
+ * Bounded (120 s on standalone boot, 5 s for account workspaces and pooled local dials to fit
  * renderer dial budgets), awaited before the local backend starts, and strictly fail-open: every
  * non-zero exit (2 = owed, 3 = timeout continuing in background, 4 = skipped by policy), timeout
  * kill, or interpreter crash is logged as one `[default-plugins]` line to desktop.log and startup
@@ -518,6 +518,7 @@ export async function runDefaultPluginsPreflight(
 }
 
 export interface PreflightGatewayRunnerDeps<TResult> {
+  accountWorkspace?: boolean
   hermesHome: string
   resolveCwd: () => string
   buildSpawnEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
@@ -571,6 +572,9 @@ const SETTLED_PREFLIGHT_EXIT_CODES = new Set([0])
  */
 export function createPreflightGatewayRunner<TResult>(deps: PreflightGatewayRunnerDeps<TResult>) {
   const preflight = deps.runPreflight ?? runDefaultPluginsPreflight
+  // Each account has a fresh home. Let the detached installer continue while
+  // the Gateway starts instead of blocking login on the public plugin catalog.
+  const defaultBudget = deps.accountWorkspace ? DEFAULT_PLUGINS_POOL_PREFLIGHT_TIMEOUT_SECONDS : undefined
   let settled = false
 
   async function prepare<TBackend extends PreflightBackend>(
@@ -599,7 +603,7 @@ export function createPreflightGatewayRunner<TResult>(deps: PreflightGatewayRunn
           parentEnv,
           log: deps.log,
           signal,
-          ...(options.timeoutSeconds !== undefined ? { timeoutSeconds: options.timeoutSeconds } : {})
+          timeoutSeconds: options.timeoutSeconds ?? defaultBudget
         })
 
         throwIfPreflightAborted(signal, result.aborted)

@@ -78,13 +78,7 @@ function isBase64(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)
 }
 
-export function verifyReleaseManifest(
-  manifest: SaaSReleaseManifest,
-  publicKeys: Record<string, string>,
-  tenantId: string,
-  releaseId: string,
-  clientVersion = '0.0.0'
-): void {
+function checkIdentity(manifest: SaaSReleaseManifest, tenantId: string, releaseId: string) {
   if (
     !manifest ||
     manifest.schema_version !== 1 ||
@@ -95,23 +89,22 @@ export function verifyReleaseManifest(
     manifest.release_id !== releaseId ||
     !UUID.test(manifest.template_id) ||
     !UUID.test(manifest.draft_id) ||
-    !Number.isInteger(manifest.version) ||
+    !Number.isSafeInteger(manifest.version) ||
     manifest.version < 1 ||
-    !Number.isInteger(manifest.revision) ||
+    !Number.isSafeInteger(manifest.revision) ||
     manifest.revision < 1 ||
-    !Array.isArray(manifest.files) ||
-    manifest.files.length < 2 ||
-    manifest.files.length > 2 + 64 * 16 ||
-    !Array.isArray(manifest.skills) ||
-    manifest.skills.length > 64 ||
-    !Array.isArray(manifest.connectors) ||
-    manifest.connectors.length > 64 ||
     !Array.isArray(manifest.department_ids) ||
     !manifest.department_ids.length ||
-    manifest.department_ids.some(id => !UUID.test(id)) ||
-    !manifest.name ||
-    typeof manifest.min_client_version !== 'string' ||
+    manifest.department_ids.some(id => !UUID.test(id))
+  ) {
+    fail('release_manifest_invalid')
+  }
+}
+
+function checkMetadata(manifest: SaaSReleaseManifest, clientVersion: string) {
+  if (
     typeof manifest.name !== 'string' ||
+    !manifest.name.trim() ||
     manifest.name.length > 100 ||
     typeof manifest.changes !== 'string' ||
     manifest.changes.length > 8000 ||
@@ -121,42 +114,75 @@ export function verifyReleaseManifest(
     manifest.bytes > MAX_ARCHIVE_BYTES ||
     !SHA256.test(manifest.sha256) ||
     !isBase64(manifest.signature) ||
-    typeof manifest.key_id !== 'string'
+    typeof manifest.key_id !== 'string' ||
+    typeof manifest.min_client_version !== 'string' ||
+    !parse(manifest.min_client_version)
   ) {
-    fail('release_manifest_invalid')
-  }
-  if (
-    manifest.skills.some(
-      skill =>
-        !skill ||
-        !UUID.test(skill.id) ||
-        !UUID.test(skill.version_id) ||
-        typeof skill.name !== 'string' ||
-        typeof skill.version !== 'string' ||
-        typeof skill.entry !== 'string' ||
-        !Array.isArray(skill.dependencies) ||
-        skill.dependencies.some(id => !UUID.test(id))
-    ) ||
-    manifest.connectors.some(
-      connector =>
-        !connector ||
-        !UUID.test(connector.id) ||
-        !UUID.test(connector.version_id) ||
-        typeof connector.name !== 'string' ||
-        !['employee', 'proxy'].includes(connector.authorization) ||
-        typeof connector.url !== 'string' ||
-        !Array.isArray(connector.tools) ||
-        connector.tools.some(tool => typeof tool !== 'string' || tool.length > 96)
-    )
-  ) {
-    fail('release_manifest_invalid')
-  }
-  if (!parse(manifest.min_client_version)) {
     fail('release_manifest_invalid')
   }
   if (!parse(clientVersion) || gt(manifest.min_client_version, clientVersion)) {
     fail('release_client_outdated')
   }
+}
+
+type ReleaseSkill = SaaSReleaseManifest['skills'][number]
+type ReleaseConnector = SaaSReleaseManifest['connectors'][number]
+
+function validResource(resource: ReleaseSkill | ReleaseConnector): boolean {
+  return (
+    !!resource &&
+    UUID.test(resource.id) &&
+    UUID.test(resource.version_id) &&
+    typeof resource.name === 'string' &&
+    typeof resource.version === 'string'
+  )
+}
+
+function validSkill(skill: ReleaseSkill): boolean {
+  return (
+    validResource(skill) &&
+    typeof skill.entry === 'string' &&
+    Array.isArray(skill.dependencies) &&
+    skill.dependencies.every(id => UUID.test(id))
+  )
+}
+
+function validConnector(connector: ReleaseConnector): boolean {
+  return (
+    validResource(connector) &&
+    ['employee', 'proxy'].includes(connector.authorization) &&
+    typeof connector.url === 'string' &&
+    Array.isArray(connector.tools) &&
+    connector.tools.every(tool => typeof tool === 'string' && tool.length <= 96)
+  )
+}
+
+function checkResources(manifest: SaaSReleaseManifest) {
+  if (
+    !Array.isArray(manifest.files) ||
+    manifest.files.length < 2 ||
+    manifest.files.length > 2 + 64 * 16 ||
+    !Array.isArray(manifest.skills) ||
+    manifest.skills.length > 64 ||
+    !manifest.skills.every(validSkill) ||
+    !Array.isArray(manifest.connectors) ||
+    manifest.connectors.length > 64 ||
+    !manifest.connectors.every(validConnector)
+  ) {
+    fail('release_manifest_invalid')
+  }
+}
+
+export function verifyReleaseManifest(
+  manifest: SaaSReleaseManifest,
+  publicKeys: Record<string, string>,
+  tenantId: string,
+  releaseId: string,
+  clientVersion = '0.0.0'
+): void {
+  checkIdentity(manifest, tenantId, releaseId)
+  checkMetadata(manifest, clientVersion)
+  checkResources(manifest)
   const encodedKey = publicKeys[manifest.key_id]
   if (!isBase64(encodedKey)) {
     fail('release_manifest_key_missing')
@@ -204,15 +230,10 @@ export function validateReleasePath(value: string): void {
   }
 }
 
-function checkContents(manifest: SaaSReleaseManifest) {
+function indexFiles(manifest: SaaSReleaseManifest, skills: Map<string, ReleaseSkill>) {
   const expected = new Map<string, SaaSReleaseManifest['files'][number]>()
   const names = new Set<string>()
   const sizes = new Map<string, number>()
-  const skills = new Map(manifest.skills.map(skill => [skill.id, skill]))
-  const versions = new Set(manifest.skills.map(skill => skill.version_id))
-  if (skills.size !== manifest.skills.length || versions.size !== skills.size) {
-    fail('release_skill_duplicate')
-  }
   for (const entry of manifest.files) {
     if (
       !entry ||
@@ -247,21 +268,11 @@ function checkContents(manifest: SaaSReleaseManifest) {
   if (!expected.get('SOUL.md')?.bytes || !expected.get('TASKS.md')?.bytes) {
     fail('release_file_list_invalid')
   }
-  for (const skill of manifest.skills) {
-    if (
-      !skill.entry.startsWith('skills/' + skill.id + '/') ||
-      !expected.get(skill.entry)?.bytes ||
-      !skill.name.trim() ||
-      !skill.version
-    ) {
-      fail('release_skill_entry_invalid')
-    }
-    // The publisher pins resource_versions.id, not the unversioned resource id.
-    if (skill.dependencies.some(dep => !versions.has(dep) || dep === skill.version_id)) {
-      fail('release_dependency_missing')
-    }
-  }
-  for (const server of manifest.connectors) {
+  return expected
+}
+
+function checkConnectors(connectors: ReleaseConnector[]) {
+  for (const server of connectors) {
     if (
       !/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[\w./-]*)?$/i.test(server.url) ||
       !URL.canParse(server.url) ||
@@ -276,6 +287,30 @@ function checkContents(manifest: SaaSReleaseManifest) {
       fail('release_connector_invalid')
     }
   }
+}
+
+function checkContents(manifest: SaaSReleaseManifest) {
+  const skills = new Map(manifest.skills.map(skill => [skill.id, skill]))
+  const versions = new Set(manifest.skills.map(skill => skill.version_id))
+  if (skills.size !== manifest.skills.length || versions.size !== skills.size) {
+    fail('release_skill_duplicate')
+  }
+  const expected = indexFiles(manifest, skills)
+  for (const skill of manifest.skills) {
+    if (
+      !skill.entry.startsWith('skills/' + skill.id + '/') ||
+      !expected.get(skill.entry)?.bytes ||
+      !skill.name.trim() ||
+      !skill.version
+    ) {
+      fail('release_skill_entry_invalid')
+    }
+    // The publisher pins resource_versions.id, not the unversioned resource id.
+    if (skill.dependencies.some(dep => !versions.has(dep) || dep === skill.version_id)) {
+      fail('release_dependency_missing')
+    }
+  }
+  checkConnectors(manifest.connectors)
   return expected
 }
 

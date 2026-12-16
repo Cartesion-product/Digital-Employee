@@ -12,9 +12,10 @@ def test_unmanaged_mode_does_not_override_models(monkeypatch):
     assert saas_models.runtime("unmanaged", None) is None
 
 
-def test_managed_model_requires_local_session_and_honors_explicit_pick(tmp_path, monkeypatch):
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_managed_model_requires_local_session_and_honors_explicit_pick(tmp_path, monkeypatch, encoding):
     file = tmp_path / "saas-model.json"
-    file.write_text(json.dumps({"port": 65000, "ticket": "test-only"}))
+    file.write_text(json.dumps({"port": 65000, "ticket": "test-only"}), encoding=encoding)
     monkeypatch.setenv("HERMES_SAAS_MODEL_BRIDGE", str(file))
     monkeypatch.setattr("hermes_constants.profile_name_for_home", lambda _: "default")
     models = ["deepseek-v4.1-flash", "qwen-plus"]

@@ -492,21 +492,14 @@ def _auth_file_path() -> Path:
 
 
 def _global_auth_file_path() -> Optional[Path]:
-    """Global-root auth.json in profile mode; None when profile and global root are the same dir.
-
-    Read-only fallback path, so no pytest seat belt here (it lives on ``_auth_file_path()``)."""
+    """Root OAuth and provider pools are read-only fallbacks for personal profiles only."""
     try:
         from hermes_constants import get_default_hermes_root, is_saas_enterprise_home
         global_root = get_default_hermes_root()
     except Exception:
         return None
-
     home = get_hermes_home()
-    # Enterprise profiles share a Gateway with personal chats. Never borrow
-    # root OAuth or provider pools, including after a local auth reset.
-    if is_saas_enterprise_home(home):
-        return None
-    return None if _same_path(home, global_root) else global_root / "auth.json"
+    return None if is_saas_enterprise_home(home) or _same_path(home, global_root) else global_root / "auth.json"
 
 
 def _load_global_auth_store() -> dict[str, Any]:

@@ -436,19 +436,21 @@ html[data-hermes-desktop-host='browser']:root[data-shell='portal'] [data-slot='g
 
 .zeroth-nav-mark {
   display: block;
-  transition: opacity 150ms ease;
+  transition: opacity var(--portal-motion-fast) var(--portal-ease);
 }
 
 button:hover > .zeroth-nav-mark { opacity: .78 }
 button:active > .zeroth-nav-mark { opacity: .58 }
 
 :root[data-shell='portal'] .portal-nav-header[data-zeroth] .portal-nav-brand {
-  font: 650 1.125rem/1.25 'Segoe UI', var(--portal-font-body, sans-serif);
-  letter-spacing: -.045em;
+  font-family: 'Segoe UI', var(--portal-font-body);
+  font-weight: var(--portal-weight-semibold);
+  line-height: 1.25;
+  letter-spacing: var(--portal-tracking-display);
 }
 
 :root.dark[data-shell='portal'] .portal-nav-header[data-zeroth] .portal-nav-brand {
-  color: #f4f8ff;
+  color: var(--portal-text-primary);
 }
 
 :root[data-shell='portal'] .portal-nav-search-btn {

@@ -1,4 +1,4 @@
-import type { ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -36,10 +36,14 @@ afterEach(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true })
 })
 
-async function writeFakeScript(name: string, body: string): Promise<string> {
-  const file = path.join(tmpDir, name)
-  await fs.writeFile(file, body, { mode: 0o755 })
+// Windows cannot execute extensionless shebang scripts. Launch the same
+// fixture with Node on all hosts and keep the real pipes, environment and PID.
+const spawnFixture = ((file: string, args: string[], options: SpawnOptions) =>
+  spawn(process.execPath, [file, ...args], options)) as typeof spawn
 
+async function writeFakeScript(name: string, body: string): Promise<string> {
+  const file = path.join(tmpDir, name + '.cjs')
+  await fs.writeFile(file, body)
   return file
 }
 
@@ -82,14 +86,14 @@ test('success (exit 0) parses JSON payload and logs a single [default-plugins] l
 
   const fakeLauncher = await writeFakeScript(
     'hermes-ok',
-    `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(payload)}'\nexit 0\n`
+    `console.log(JSON.stringify(${JSON.stringify(payload)}))`
   )
 
   const logs: string[] = []
 
   const result = await runDefaultPluginsPreflight(
     { kind: 'command', command: fakeLauncher, env: {}, shell: false },
-    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line) }
+    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line), spawnImpl: spawnFixture }
   )
 
   expect(result.skipped).toBe(false)
@@ -112,14 +116,14 @@ test.each([
 
   const fakeLauncher = await writeFakeScript(
     `hermes-exit-${code}`,
-    `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(payload)}'\nexit ${code}\n`
+    `console.log(JSON.stringify(${JSON.stringify(payload)})); process.exitCode = ${code}`
   )
 
   const logs: string[] = []
 
   const result = await runDefaultPluginsPreflight(
     { kind: 'command', command: fakeLauncher, env: {}, shell: false },
-    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line) }
+    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line), spawnImpl: spawnFixture }
   )
 
   expect(result.skipped).toBe(false)
@@ -134,14 +138,14 @@ test.each([
 test('crash (non-zero exit without JSON) logs error tail and continues', async () => {
   const fakeLauncher = await writeFakeScript(
     'hermes-crash',
-    '#!/bin/sh\necho "Traceback (most recent call last):" >&2\necho "ModuleNotFoundError: No module named broken" >&2\nexit 1\n'
+    'console.error("Traceback (most recent call last):"); console.error("ModuleNotFoundError: No module named broken"); process.exitCode = 1'
   )
 
   const logs: string[] = []
 
   const result = await runDefaultPluginsPreflight(
     { kind: 'command', command: fakeLauncher, env: {}, shell: false },
-    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line) }
+    { cwd: tmpDir, home: tmpDir, parentEnv: { PATH: process.env.PATH }, log: line => logs.push(line), spawnImpl: spawnFixture }
   )
 
   expect(result.skipped).toBe(false)
@@ -202,7 +206,7 @@ test('timeout kills a hanging child process and resolves cleanly', async () => {
 
   const hanger = await writeFakeScript(
     'hermes-hang',
-    `#!/bin/sh\necho $$ > "${pidFile}"\nexec "${process.execPath}" -e "setInterval(() => {}, 1000)"\n`
+    `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
   )
 
   const logs: string[] = []
@@ -213,6 +217,7 @@ test('timeout kills a hanging child process and resolves cleanly', async () => {
       cwd: tmpDir,
       home: tmpDir,
       parentEnv: { PATH: process.env.PATH },
+      spawnImpl: spawnFixture,
       timeoutSeconds: 0.15,
       killGraceMs: 0,
       forceKillMs: 250,
@@ -612,8 +617,7 @@ test('installed launcher backend uses --run-module and quotes Windows .cmd comma
 test('preflight child observes the exact same env as runGatewayEnsure', async () => {
   const dumpBin = await writeFakeScript(
     'dump-env',
-    `#!${process.execPath}
-const out = {
+    `const out = {
   argv: process.argv.slice(2),
   HERMES_HOME: process.env.HERMES_HOME,
   HERMES_RUNTIME_DIR: process.env.HERMES_RUNTIME_DIR,
@@ -643,8 +647,10 @@ console.log(JSON.stringify(out))
 
   const backend = { kind: 'command', command: dumpBin, args: ['gateway', 'ensure', '--json'], env: backendEnv, shell: false }
 
-  const preflight = await runDefaultPluginsPreflight(backend, { cwd: tmpDir, home, parentEnv })
-  const gateway = await runGatewayEnsure(backend, tmpDir, home, parentEnv)
+  const preflight = await runDefaultPluginsPreflight(backend, { cwd: tmpDir, home, parentEnv, spawnImpl: spawnFixture })
+  const gateway = await runGatewayEnsure(
+    { ...backend, command: process.execPath, args: [dumpBin, ...backend.args] }, tmpDir, home, parentEnv
+  )
   const gatewayDump = JSON.parse(gateway.stdout)
 
   expect(preflight.exitCode).toBe(0)
@@ -762,6 +768,40 @@ test('pooled local dial preflight budget fits inside renderer dial timeouts and 
 
   expect(seenTimeouts).toEqual([DEFAULT_PLUGINS_POOL_PREFLIGHT_TIMEOUT_SECONDS])
   expect(runEnsure).toHaveBeenCalledTimes(1)
+})
+
+test('account workspaces keep plugin setup in the background on initial boot and reconnect', async () => {
+  const budgets: Array<number | undefined> = []
+  const runEnsure = vi.fn(async () => 'ready')
+  const runner = createPreflightGatewayRunner({
+    accountWorkspace: true,
+    hermesHome: tmpDir,
+    resolveCwd: () => tmpDir,
+    buildSpawnEnv: env => env,
+    buildParentEnv: () => ({}),
+    runEnsure,
+    log: () => undefined,
+    getSignal: () => new AbortController().signal,
+    runPreflight: async (_backend, options) => {
+      budgets.push(options.timeoutSeconds)
+      return {
+        skipped: false,
+        exitCode: 3,
+        timedOut: false,
+        aborted: false,
+        elapsedMs: 1,
+        payload: { state: 'timeout' },
+        error: null,
+        logLine: null
+      }
+    }
+  })
+  const backend = { kind: 'python', command: process.execPath, env: {}, shell: false }
+  await runner.run(backend, 'default')
+  await runner.run(backend, 'default')
+  await runner.run(backend, 'default', { timeoutSeconds: 2 })
+  expect(budgets).toEqual([5, 5, 2])
+  expect(runEnsure).toHaveBeenCalledTimes(3)
 })
 
 test('a settled preflight is not paid again by later starts in the same app run unless a restart rechecks', async () => {
