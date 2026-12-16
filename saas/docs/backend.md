@@ -7,7 +7,7 @@
 ## 1. 可继续使用的 M01 至 M03
 
 - 服务目录 `saas/api/` 独立管理 Python 3.14、uv 依赖、FastAPI、SQLAlchemy、Alembic 和 PostgreSQL 17。开发库、测试库分别使用 55432 和 55433 端口。手动启动示例使用 8010，`start-desktop.cmd` 的本机百炼联调服务使用 `http://127.0.0.1:8012`。
-- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。M03 的迁移为 `0003_browser_auth`。M09 使用 `0010_resources`，模型服务配置和按次调用审计已升级到 `0011_model_calls`。
+- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。M03 的迁移为 `0003_browser_auth`。M09 使用 `0010_resources`，模型服务配置和按次调用审计使用 `0011_model_calls`。M10 发布和目录已升级到 `0012_releases`。
 - 已有 [用户与认证模型](../api/saas_api/models.py) 和 [浏览器相关模型](../api/saas_api/auth/browser_models.py)。`users.id` 是稳定用户标识，邮箱归 `password_identities`，`personal_workspaces.user_id` 唯一。保留个人空间主键和现有会话关系，新增表通过增量迁移引入。
 - [JSON 路由](../api/saas_api/auth/routes.py) 提供 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/refresh`、`POST /auth/logout` 和 `POST /auth/desktop/token`。注册与查询账号返回 `id`、`email`、`personal_workspace_id`。保持该结构兼容已有桌面类型。
 - 桌面在启动、窗口获焦及定期校验时复用 `/auth/me`，访问令牌失效后尝试 `/auth/refresh`。在线退出复用 `/auth/logout`，仅退出本机只清除本机凭据。M04b 无新增接口或迁移。
@@ -108,7 +108,7 @@ M08a 使用现有 `GET /api/v1/context` 和 `POST /api/v1/tenants/{id}/membershi
 
 ## 4. 模板发布与连接器 · M09 至 M13
 
-M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--2026-12-15)。发布和目录由 M10 接续，员工工具授权由 M13 接续。
+M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--2026-12-15)。[M10 发布和目录](#m10-发布契约)已交付，员工工具授权由 M13 接续。
 
 | 对象 | 数据与状态 | 接口 |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 发布流程依次为草稿校验、生成临时包、核验内容、写入私有存储、提交可见版本及部门范围。失败时清理未引用的临时产物，旧版本仍可下载。已发布内容发生修改时生成新版本。撤回阻止新的在线获取，对个人设备上的副本明确提示其保留边界。
 
-**发布清单 v1 草案**　双方共用 `schema_version`、`tenant_id`、`template_id`、`release_id`、`version`、`min_client_version`、`files[]`、`skills[]`、`connectors[]`、`model_preference`。每个文件包含相对路径、字节数、SHA-256 摘要。签名覆盖规范化的清单及包摘要，记录签名密钥标识。服务端与客户端共用一份合法样例和错误样例。明确允许发布的文件类型与工具权限，排除个人资料、凭据、工作区、未授权脚本与定时任务。桌面安装和回滚见[桌面接入](desktop.md)。
+**发布清单 v1**　双方共用 `schema_version`、`tenant_id`、`template_id`、`release_id`、`version`、`min_client_version`、`files[]`、`skills[]`、`connectors[]`、`model_preference`。每个文件包含相对路径、字节数、SHA-256 摘要。签名覆盖规范化的清单及包摘要，记录签名密钥标识。服务端与客户端共用一份合法样例和错误样例。明确允许发布的文件类型与工具权限，排除个人资料、凭据、工作区、未授权脚本与定时任务。桌面安装和回滚见[桌面接入](desktop.md)。
 
 ## 5. 计费、模型与支付 · M14 至 M21
 
@@ -166,7 +166,7 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 - 技能定义含 name、description、version、entry、manifest 文件名数组、files 文件名到文本的映射、dependencies 版本 UUID 列表和 changes。助手的 skills 同样引用版本 UUID，必须包含完整依赖。只允许单层 Markdown 和 txt，共 16 个文件、512 KiB。禁止脚本、凭据、越界路径和清单差异。凭据过滤使用常见格式规则，发布前仍需复核。
 - 连接定义含 name、url、authorization（employee 或 proxy）和 tools 名单。助手中 tools 为 `{version_id, tool}` 列表。引用的版本和最新定义均须允许该工具，授权方式与地址变更要求重选版本。连接测试 `POST T/connectors/{id}/test` 只探测白名单 HTTP 可达性，网络等待期间不持有数据库事务。
 - 草稿定义含 name、role、steps、model_preference、skills、tools、departments。可不指定默认模型。指定值必须在企业上架范围。预览 `POST T/agents/{id}/preview` 重新校验并返回文件摘要、允许工具、授权要求和目标成员的模型权限统计。成员跨部门去重。默认模型不能扩大成员权限。测试、预览、停用 `POST T/{kind}/{id}/disable` 均提交 revision。
-- 预览不会生成发布版本。M10 必须在发布时再次校验，保留每个依赖的 version_id，签名清单与实际下载文件一致。
+- 预览不会生成发布版本。M10 已在发布时再次校验，保留每个依赖的 version_id，签名清单与实际下载文件一致。
 
 ## 模型路由和调用审计 · 2026-12-16
 
@@ -177,3 +177,21 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 每次调用独立写入 `model_calls`，主键对应 HTTP 请求号，与任务归属、模型和配置版本关联。发起前持久化请求及进行中状态，网络等待期间释放事务，结束后写入成功、失败或中断、耗时及上游响应。超时、非成功状态、异常响应、未结束的流与客户端取消各自记录。流式转发保持原始顺序，按多次网络读取拼接后解析事件。进程被强制终止可能保留进行中记录，后续 M16 结合用量核对处理。鉴权头不进入日志，正文中直接出现的当前供应商密钥会替换为遮罩。其余请求和响应按敏感内容保护，详情页只给平台运营，查看事件记入 `audit_events`。
 
 范围限于通过平台转发的调用及运营试运行。上游未提供的 Token 统计和隐藏指令无法还原。未通过权限校验、未触发推理的请求不计入模型调用。当前以单次请求为单位在内存中汇集响应，生产化需补存储容量、保留策略和异常退出处理。积分预占和结算仍属 M16。
+
+## M10 发布契约
+
+2026-12-16 · `4484208d` · [迁移 0012_releases](../api/migrations/versions/0012_releases.py) · [路由](../api/saas_api/organizations/release_routes.py) · [业务逻辑](../api/saas_api/organizations/releases.py) · [签名与打包](../api/saas_api/organizations/packages.py)。下表的 T 为 `/api/v1/tenants/{tenant_id}`。沿用桌面 Bearer 或同源 Web 会话，Cookie 写请求需 CSRF 校验。
+
+| 调用 | 实际约定 |
+| --- | --- |
+| `POST T/agents/{template_id}/releases` | 需 `tenant.resources.manage`。带 `Idempotency-Key`，正文示例 `{"revision":1,"version":1,"changes":"销售部首版"}`。草稿修订须为当前修订，发布号从 1 连续递增，摘要 1 至 500 字。同租户、执行人、模板和请求键重试返回原结果，换内容或过期版本返回 409 |
+| `GET T/releases`、`POST T/releases/{id}/withdraw` | 管理员按 `template_id` 或 `department_id` 查历史，含发布人、摘要、可见范围和撤回时间。撤回作用于整个版本，重复操作返回原时间。部门页按有未撤回版本的模板去重计数，停用前须撤回关联版本 |
+| `GET T/catalog` | 需 `catalog.read`。返回授权范围内各未撤回版本的 `items` 和 `next_cursor`，可按 `template_id` 过滤。两个列表均支持 `cursor` 和 `limit`，默认 30，最大 100。员工列表不包含发布人 |
+| `GET T/releases/{id}/manifest`、`GET T/releases/{id}/download` | 分别返回签名 JSON 和私有 ZIP。下载响应带 `X-Content-SHA256`、附件名和禁止缓存标记。无权、停用或撤回的版本返回 404，已停用企业返回 403。校验失败返回 503，不发送内容 |
+| `GET T/release-keys` | 有效成员通过已认证的服务连接获取公钥表。键为原始公钥的 SHA-256 小写十六进制，值为原始 Ed25519 公钥的标准 Base64。生产使用可信 HTTPS 服务地址 |
+
+发布在租户写锁内重新执行 M09 校验，只取指定版本的技能和勾选的工具。ZIP 在内存生成并核验，`releases.archive` 私有 BYTEA、签名清单、`release_departments` 和审计同事务落库，读取列表延迟加载二进制。业务接口只追加版本或标记撤回，不改写发布内容。目录、清单和下载分别重查企业、有效成员、有效部门交集、模板与技能状态、当前连接地址、授权方式和工具白名单。读时租户共享锁与调岗、停用和撤回互斥。修改草稿不影响旧包。发布、撤回及通过校验的下载记入审计，下载记录表示服务器允许发送，无法证明客户端已落盘。
+
+清单与 ZIP 分离。清单除签名外的所有字段按键递归排序，保留 Unicode、无空白分隔符，使用 UTF-8 编码，与 Python `json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))` 一致。Ed25519 签名以标准 Base64 保存到 `signature`。签名覆盖 ZIP 的 `bytes`、`sha256`、文件清单、标识与权限。根文件只允许 `SOUL.md` 与 `TASKS.md`，其余只允许 `skills/{技能资源 UUID}/{单层文件名}` 的 Markdown 和 txt。连接信息只存在于清单。服务端不读取个人 Profile。凭据格式过滤不能辨认任意自然语言中的私人信息，发布人仍需审核上传内容。
+
+[测试](../api/tests/test_releases.py)与未来桌面共用[合法和错误样例](fixtures/release-v1.json)。2026-12-16 全量 55 项、专项 7 项通过，含并发重放、写入后回滚、乙企业隔离、成员调岗和移除、撤回、依赖失效、密钥轮换及文件篡改。部署密钥和迁移见 [API 说明](../api/README.md#助手发布与签名)。
