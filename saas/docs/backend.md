@@ -7,7 +7,7 @@
 ## 1. 可继续使用的 M01 至 M03
 
 - 服务目录 `saas/api/` 独立管理 Python 3.14、uv 依赖、FastAPI、SQLAlchemy、Alembic 和 PostgreSQL 17。开发库、测试库分别使用 55432 和 55433 端口。手动启动示例使用 8010，`start-desktop.cmd` 的本机百炼联调服务使用 `http://127.0.0.1:8012`。
-- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。M03 的迁移为 `0003_browser_auth`。M09 已升级到 `0010_resources`，可用 `alembic current` 核对。
+- [应用工厂](../api/saas_api/app.py) 注册账号路由及存活、就绪探测。数据库离线或迁移版本不匹配时就绪返回 503。M03 的迁移为 `0003_browser_auth`。M09 使用 `0010_resources`，模型服务配置和按次调用审计已升级到 `0011_model_calls`。
 - 已有 [用户与认证模型](../api/saas_api/models.py) 和 [浏览器相关模型](../api/saas_api/auth/browser_models.py)。`users.id` 是稳定用户标识，邮箱归 `password_identities`，`personal_workspaces.user_id` 唯一。保留个人空间主键和现有会话关系，新增表通过增量迁移引入。
 - [JSON 路由](../api/saas_api/auth/routes.py) 提供 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/refresh`、`POST /auth/logout` 和 `POST /auth/desktop/token`。注册与查询账号返回 `id`、`email`、`personal_workspace_id`。保持该结构兼容已有桌面类型。
 - 桌面在启动、窗口获焦及定期校验时复用 `/auth/me`，访问令牌失效后尝试 `/auth/refresh`。在线退出复用 `/auth/logout`，仅退出本机只清除本机凭据。M04b 无新增接口或迁移。
@@ -124,7 +124,7 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 ## 5. 计费、模型与支付 · M14 至 M21
 
-**2026-12-15 临时开发接入**　`saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。最初通过认证的 `GET /api/v1/models` 读取上游目录与服务端许可清单的交集，现已改用平台目录，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。仅用于本地联调，尚未实现积分预占、限额和结算，勿对公网开放。
+**2026-12-15 临时开发接入**　最初 `saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口，已由下文的多服务商配置替代。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。最初通过认证的 `GET /api/v1/models` 读取上游目录与服务端许可清单的交集，现已改用平台目录，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。仅用于本地联调，尚未实现积分预占、限额和结算，勿对公网开放。
 
 | 业务 | 数据关系与唯一性 | 建议入口 |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 ## 2026-12-15 平台模型目录与企业权限
 
-迁移 `0009_model_catalog` 的 `platform_models` 以稳定 UUID 和唯一百炼标识关联 `model_rates`。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。`GET /api/v1/models` 可按 `tenant_id` 或已绑定的 `task_id` 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
+迁移 `0009_model_catalog` 的 `platform_models` 以稳定 UUID 和唯一平台标识关联 `model_rates`。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。`GET /api/v1/models` 可按 `tenant_id` 或已绑定的 `task_id` 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
 
 ## M09 实际契约 · 2026-12-15
 
@@ -167,3 +167,13 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 - 连接定义含 name、url、authorization（employee 或 proxy）和 tools 名单。助手中 tools 为 `{version_id, tool}` 列表。引用的版本和最新定义均须允许该工具，授权方式与地址变更要求重选版本。连接测试 `POST T/connectors/{id}/test` 只探测白名单 HTTP 可达性，网络等待期间不持有数据库事务。
 - 草稿定义含 name、role、steps、model_preference、skills、tools、departments。可不指定默认模型。指定值必须在企业上架范围。预览 `POST T/agents/{id}/preview` 重新校验并返回文件摘要、允许工具、授权要求和目标成员的模型权限统计。成员跨部门去重。默认模型不能扩大成员权限。测试、预览、停用 `POST T/{kind}/{id}/disable` 均提交 revision。
 - 预览不会生成发布版本。M10 必须在发布时再次校验，保留每个依赖的 version_id，签名清单与实际下载文件一致。
+
+## 模型路由和调用审计 · 2026-12-16
+
+迁移 `0011_model_calls` 给 `platform_models` 增加服务商、上游模型名、根地址、密钥密文、超时和推理参数。原有模型沿用环境配置，保持标识、默认项、上下架、员工权限、模板引用和费率历史。新模型独立设置地址与密钥。运营提交采用版本检查和同事务审计。凭据和审计正文分别按用途与对应标识做 AES-256-GCM 加密，主密钥来源见 [API 说明](../api/README.md#平台模型与企业资源库)。
+
+平台选择兼容 OpenAI Chat Completions 的上游，通过 HTTPS 连接公开地址，不跟随重定向。本地模拟服务只允许服务端明确列出的回环地址。桌面请求不能覆盖上游地址和密钥。通过账号、任务、模型权限与消息校验后，平台按当前配置组装实际请求。运营试运行单独校验运营权限、模型版本与表单，建立个人任务并标记试运行，可测试未上架模型。
+
+每次调用独立写入 `model_calls`，主键对应 HTTP 请求号，与任务归属、模型和配置版本关联。发起前持久化请求及进行中状态，网络等待期间释放事务，结束后写入成功、失败或中断、耗时及上游响应。超时、非成功状态、异常响应、未结束的流与客户端取消各自记录。流式转发保持原始顺序，按多次网络读取拼接后解析事件。进程被强制终止可能保留进行中记录，后续 M16 结合用量核对处理。鉴权头不进入日志，正文中直接出现的当前供应商密钥会替换为遮罩。其余请求和响应按敏感内容保护，详情页只给平台运营，查看事件记入 `audit_events`。
+
+范围限于通过平台转发的调用及运营试运行。上游未提供的 Token 统计和隐藏指令无法还原。未通过权限校验、未触发推理的请求不计入模型调用。当前以单次请求为单位在内存中汇集响应，生产化需补存储容量、保留策略和异常退出处理。积分预占和结算仍属 M16。
