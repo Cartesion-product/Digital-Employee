@@ -1,13 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 
-import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.engine import URL
 
 from saas_api.app import create_app
 from saas_api.auth.service import digest
@@ -16,13 +11,6 @@ from saas_api.database import database_engine
 PASSWORD = "correct horse battery staple"
 EMAIL = "employee@example.com"
 AUTH = "/auth"
-
-
-@pytest.fixture
-def auth_client(empty_database: URL):
-    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
-    with TestClient(create_app()) as client:
-        yield client
 
 
 def credentials(email: str = EMAIL, password: str = PASSWORD) -> dict[str, str]:

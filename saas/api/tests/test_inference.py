@@ -3,7 +3,7 @@ from io import BytesIO
 from uuid import uuid4
 
 from saas_api import inference
-from test_auth import auth_client, bearer, credentials, login
+from test_auth import bearer, credentials, login
 
 
 class Stream(BytesIO):

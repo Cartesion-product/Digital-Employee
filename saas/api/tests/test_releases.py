@@ -18,10 +18,9 @@ from saas_api.organizations import packages
 from saas_api.organizations.models import AuditEvent, Tenant
 from saas_api.organizations.resource_models import Release, ReleaseDepartment
 from saas_api.organizations.resources import Library
-from test_auth import auth_client, error
+from test_auth import error
 from test_enterprise_members import web_login
 from test_invitations import hidden, signed_in
-from test_organizations import organization
 from test_resources import MCP, SKILL, create
 
 FIRST = {"version": 1, "revision": 1, "changes": "首次发布"}

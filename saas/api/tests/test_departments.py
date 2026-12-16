@@ -6,9 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from saas_api.organizations.models import AuditEvent, Department
-from test_auth import auth_client, credentials
+from test_auth import credentials
 from test_invitations import hidden, signed_in
-from test_organizations import organization
 
 
 def test_department_state_and_context_use_shared_hierarchy(auth_client, organization):

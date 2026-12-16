@@ -1,12 +1,14 @@
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from saas_api.organizations.models import AuditEvent
-from test_auth import auth_client, credentials
-from test_invitations import RECIPIENT, code_from, hidden, mailbox, register_recipient, signed_in
-from test_organizations import organization
+from test_auth import credentials
+from test_invitations import RECIPIENT, code_from, hidden, register_recipient, signed_in
+
+pytestmark = pytest.mark.usefixtures("mailbox")
 
 
 def web_login(client, email):

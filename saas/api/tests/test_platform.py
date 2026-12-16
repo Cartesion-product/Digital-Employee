@@ -15,7 +15,7 @@ from saas_api.database import database_engine
 from saas_api.errors import ApiError
 from saas_api.models import AuthRateLimit
 from saas_api.organizations.models import AuditEvent, PlatformRole, Tenant
-from test_auth import auth_client, bearer, credentials
+from test_auth import bearer, credentials
 from test_browser_auth import action, callback, exchange, post, start_flow
 from test_invitations import hidden, signed_in
 

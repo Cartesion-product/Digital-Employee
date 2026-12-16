@@ -12,19 +12,13 @@ from sqlalchemy.orm import Session
 from saas_api.auth.recovery import RecoveryMail
 from saas_api.auth.service import digest
 from saas_api.organizations.models import AuditEvent, Invitation, Membership
-from test_auth import auth_client, bearer, credentials
-from test_organizations import organization
+from test_auth import bearer, credentials
 
 API = "/api/v1"
 RECIPIENT = "invitee@example.com"
 
 
-@pytest.fixture(autouse=True)
-def mailbox(monkeypatch):
-    messages = []
-    monkeypatch.setenv("SAAS_SMTP_HOST", "smtp.example.test")
-    monkeypatch.setattr(RecoveryMail, "deliver", lambda self, to, subject, body: messages.append((to, subject, body)))
-    return messages
+pytestmark = pytest.mark.usefixtures("mailbox")
 
 
 def signed_in(client, email):

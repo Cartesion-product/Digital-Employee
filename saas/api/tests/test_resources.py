@@ -5,10 +5,9 @@ from sqlalchemy.orm import Session
 
 from saas_api.organizations.models import AuditEvent, Department, Membership, Tenant
 from saas_api.organizations.resource_models import Resource, Version
-from test_auth import auth_client, error
+from test_auth import error
 from test_enterprise_members import web_login
 from test_invitations import hidden, signed_in
-from test_organizations import organization
 
 SKILL = dict(name="整理拜访记录", description="提取后续行动", entry="SKILL.md", version="1.0.0",
              manifest=["SKILL.md"], files={"SKILL.md": "整理联系人"}, changes="首版")

@@ -7,43 +7,8 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from saas_api.database import database_engine
-from saas_api.organizations.models import Department, MemberDepartment, Membership, PlatformRole, Tenant
-from test_auth import auth_client, bearer, credentials
-
-
-@pytest.fixture
-def organization(auth_client, empty_database):
-    accounts = {}
-    for role in ("employee", "admin", "operator", "other"):
-        response = auth_client.post("/auth/register", json=credentials(f"{role}@example.com"))
-        assert response.status_code == 201
-        accounts[role] = response.json()
-
-    alpha, beta, sales, finance, employee, admin, other = (uuid4() for _ in range(7))
-    engine = database_engine(empty_database)
-    with Session(engine) as db, db.begin():
-        db.add_all([Tenant(id=alpha, name="甲企业"), Tenant(id=beta, name="乙企业")])
-        db.flush()
-        db.add_all(
-            [
-                Department(id=sales, tenant_id=alpha, name="销售部"),
-                Department(id=finance, tenant_id=alpha, name="财务部"),
-                Membership(id=employee, tenant_id=alpha, user_id=UUID(accounts["employee"]["id"]), role="employee"),
-                Membership(id=admin, tenant_id=alpha, user_id=UUID(accounts["admin"]["id"]), role="admin"),
-                Membership(id=other, tenant_id=beta, user_id=UUID(accounts["other"]["id"]), role="employee"),
-                PlatformRole(user_id=UUID(accounts["operator"]["id"]), role="operator"),
-            ]
-        )
-        db.flush()
-        db.add_all(
-            [
-                MemberDepartment(tenant_id=alpha, membership_id=employee, department_id=sales),
-                MemberDepartment(tenant_id=alpha, membership_id=admin, department_id=sales),
-                MemberDepartment(tenant_id=alpha, membership_id=admin, department_id=finance),
-            ]
-        )
-    return engine, accounts, alpha, beta, sales, finance, employee
+from saas_api.organizations.models import Department, MemberDepartment, Membership, Tenant
+from test_auth import bearer, credentials
 
 
 def context_for(client, role):

@@ -15,10 +15,8 @@ from saas_api.catalog import PlatformModel
 from saas_api.model_calls import ModelCall, Recorder
 from saas_api.organizations.models import AuditEvent
 from saas_api.vault import unseal
-from test_auth import auth_client
 from test_enterprise_members import web_login
 from test_invitations import hidden, signed_in
-from test_organizations import organization
 
 KEY = "fictional-test-credential"
 PROMPT = "系统指令：整理拜访记录 <b>原文</b> 🪶"

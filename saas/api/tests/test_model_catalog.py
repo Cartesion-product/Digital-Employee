@@ -5,10 +5,9 @@ from sqlalchemy.orm import Session
 
 from saas_api.catalog import ModelRate, PlatformModel
 from saas_api.organizations.models import AuditEvent
-from test_auth import auth_client, error
+from test_auth import error
 from test_enterprise_members import web_login
 from test_invitations import hidden, signed_in
-from test_organizations import organization
 
 
 def test_operator_controls_catalog_and_rates(auth_client, organization):
