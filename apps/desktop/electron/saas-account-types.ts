@@ -89,6 +89,10 @@ export interface SaaSReleasePreview extends SaaSCatalogItem {
   connectors: { name: string; tools: string[]; authorization: string }[]
   profile?: string
   installedModel?: string
+  installedVersion?: number
+  updateAvailable?: boolean
+  previousVersion?: number
+  previousReleaseId?: string
   error?: string
 }
 
@@ -112,6 +116,28 @@ export interface SaaSInstallResult {
   model?: string
 }
 
+export type SaaSUpdateResolution = 'local' | 'release'
+
+export interface SaaSUpdateConflict {
+  path: string
+  base_sha256: string | null
+  local_sha256: string | null
+  release_sha256: string | null
+}
+
+export interface SaaSUpdateRequest {
+  id: string
+  manifest_sha256: string
+  profile: string
+  model?: string
+  resolutions?: Record<string, SaaSUpdateResolution>
+}
+
+export type SaaSUpdateResult =
+  | { status: 'conflict'; profile: string; conflicts: SaaSUpdateConflict[] }
+  | { status: 'updated'; profile: string; version: number; model?: string }
+  | { status: 'rolled_back'; profile: string; version: number; model?: string }
+
 export interface SaaSAccountBridge {
   enabled: boolean
   account: () => Promise<SaaSAccount | null>
@@ -122,6 +148,8 @@ export interface SaaSAccountBridge {
   leaveEnterprise: () => Promise<SaaSSpaceSnapshot>
   catalog?: (cursor?: string) => Promise<SaaSCatalogResponse>
   installRelease?: (request: SaaSInstallRequest) => Promise<SaaSInstallResult>
+  updateRelease?: (request: SaaSUpdateRequest) => Promise<SaaSUpdateResult>
+  rollbackRelease?: (request: { profile: string; release_id?: string }) => Promise<SaaSUpdateResult>
   startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
   bindTask?: (input: SaaSSessionTask) => Promise<void>
   openJoin: () => Promise<void>

@@ -146,3 +146,53 @@ it('keeps installed files available for reconnect and ignores a late gateway aft
   expect(await app.store.ready('copy')).toBe(false)
   expect(app.activate).toHaveBeenCalledTimes(2)
 })
+
+it('shows a v2 update, keeps the profile untouched for unresolved conflicts, and submits resolutions', async () => {
+  const old = { ...agent('客户跟进'), profile: 'copy', installedVersion: 1, installedModel: 'allowed' }
+  const next = {
+    ...agent('客户跟进'),
+    id: '客户跟进-v2',
+    template_id: old.template_id,
+    version: 2,
+    changes: '第二版更新',
+    updateAvailable: true,
+    installedVersion: 1,
+    installedModel: 'allowed'
+  }
+  const bridge = {
+    catalog: vi.fn().mockResolvedValue(page([old, next])),
+    installRelease: vi.fn(),
+    updateRelease: vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'conflict',
+        profile: 'copy',
+        conflicts: [
+          {
+            path: 'SOUL.md',
+            base_sha256: 'base',
+            local_sha256: 'local',
+            release_sha256: 'release'
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ status: 'updated', profile: 'copy', version: 2, model: 'allowed' }),
+    rollbackRelease: vi.fn()
+  }
+  const store = createCatalogStore(bridge, vi.fn().mockResolvedValue(true))
+  render(<EnterpriseCatalog catalog={store} />)
+  const card = within(await screen.findByRole('article', { name: '客户跟进 v2' }))
+  fireEvent.click(card.getByRole('button', { name: '更新' }))
+  const conflict = await card.findByRole('combobox', { name: '冲突处理 SOUL.md' })
+  expect(card.getByRole<HTMLButtonElement>('button', { name: '确认更新' }).disabled).toBe(true)
+  fireEvent.change(conflict, { target: { value: 'local' } })
+  expect(card.getByRole<HTMLButtonElement>('button', { name: '确认更新' }).disabled).toBe(false)
+  fireEvent.click(card.getByRole('button', { name: '确认更新' }))
+  expect(await card.findByText('已安装')).toBeTruthy()
+  expect(bridge.updateRelease).toHaveBeenCalledTimes(2)
+  expect(bridge.updateRelease.mock.calls[1][0]).toMatchObject({
+    id: '客户跟进-v2',
+    profile: 'copy',
+    resolutions: { 'SOUL.md': 'local' }
+  })
+})

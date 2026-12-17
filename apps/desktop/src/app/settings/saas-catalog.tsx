@@ -1,12 +1,25 @@
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
-import { IconArrowUpRight, IconCheck, IconDownload, IconRefresh, IconShieldCheck } from '@tabler/icons-react'
+import {
+  IconAlertTriangle,
+  IconArrowUpRight,
+  IconCheck,
+  IconDownload,
+  IconRefresh,
+  IconRotate2,
+  IconShieldCheck
+} from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { canInstall, type createCatalogStore, releaseProblem, replacementModel } from '@/store/saas-catalog'
 
-import type { SaaSCatalogResponse, SaaSReleasePreview } from '../../../electron/saas-account-types'
+import type {
+  SaaSCatalogResponse,
+  SaaSReleasePreview,
+  SaaSUpdateConflict,
+  SaaSUpdateResolution
+} from '../../../electron/saas-account-types'
 
 interface CatalogProps {
   catalog: ReturnType<typeof createCatalogStore>
@@ -18,6 +31,8 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
   const { page, loading, error, queue, failures } = useStore(catalog.state)
   const [selected, setSelected] = useState<string[]>([])
   const [choices, setChoices] = useState<Record<string, string>>({})
+  const [conflicts, setConflicts] = useState<Record<string, SaaSUpdateConflict[]>>({})
+  const [resolutions, setResolutions] = useState<Record<string, Record<string, SaaSUpdateResolution>>>({})
   const [opening, setOpening] = useState<string>()
   const [unavailable, setUnavailable] = useState<string>()
   const busy = loading || !!queue.length || !!opening
@@ -31,8 +46,49 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
   function refresh() {
     setSelected([])
     setChoices({})
+    setConflicts({})
+    setResolutions({})
     setUnavailable(undefined)
     void catalog.read()
+  }
+  function profileFor(item: SaaSReleasePreview) {
+    return item.profile ?? page?.items.find(row => row.template_id === item.template_id && row.profile)?.profile
+  }
+  function updateModel(item: SaaSReleasePreview) {
+    return replacementModel(page!, item, choices[item.id])
+  }
+  async function update(item: SaaSReleasePreview) {
+    const profile = profileFor(item)
+    if (!profile) {
+      return
+    }
+    const result = await catalog.update(item.id, profile, resolutions[item.id], updateModel(item))
+    if (result?.status === 'conflict') {
+      setConflicts(current => ({ ...current, [item.id]: result.conflicts }))
+      return
+    }
+    if (result?.status === 'updated') {
+      setConflicts(current => {
+        const next = { ...current }
+        delete next[item.id]
+        return next
+      })
+      setResolutions(current => {
+        const next = { ...current }
+        delete next[item.id]
+        return next
+      })
+      void catalog.read()
+    }
+  }
+  async function rollback(item: SaaSReleasePreview) {
+    if (!item.profile) {
+      return
+    }
+    const result = await catalog.rollback(item.profile, item.previousReleaseId)
+    if (result?.status === 'rolled_back') {
+      void catalog.read()
+    }
   }
   async function chat(profile: string) {
     setOpening(profile)
@@ -90,8 +146,16 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
         <div className="divide-y overflow-hidden rounded-xl border">
           {page.items.map(item => {
             const choice = replacementModel(page, item, choices[item.id]) ?? ''
-            const blocked = !canInstall(page, item, choice)
-            const checked = selected.includes(item.id) && !item.profile && !blocked
+            const installBlocked =
+              !canInstall(page, item, choice) ||
+              item.updateAvailable === true ||
+              (item.installedVersion !== undefined && item.installedVersion > item.version)
+            const currentProfile = profileFor(item)
+            const hasUpdate = item.updateAvailable === true && !!currentProfile
+            const itemConflicts = conflicts[item.id] ?? []
+            const itemResolutions = resolutions[item.id] ?? {}
+            const resolved = itemConflicts.every(conflict => itemResolutions[conflict.path] !== undefined)
+            const checked = selected.includes(item.id) && !item.profile && !installBlocked
             const failure = item.error ? releaseProblem(item.error) : failures[item.id]
             const waiting = queue.includes(item.id)
             const title = item.name + ' v' + item.version
@@ -110,7 +174,7 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
                         aria-label={'选择 ' + title}
                         checked={checked}
                         className="size-4 shrink-0 accent-primary"
-                        disabled={busy || blocked}
+                        disabled={busy || installBlocked}
                         onChange={() =>
                           setSelected(current =>
                             checked ? current.filter(id => id !== item.id) : [...current, item.id]
@@ -125,18 +189,43 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
                     </span>
                   </label>
                   {item.profile ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        disabled={busy || !page.models.length}
+                        onClick={() => void chat(item.profile!)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {opening === item.profile ? '正在连接…' : '新建会话'}
+                        <IconArrowUpRight size={14} />
+                      </Button>
+                      {item.previousVersion !== undefined && item.previousReleaseId && (
+                        <Button
+                          aria-label={'回退到 v' + item.previousVersion}
+                          disabled={busy}
+                          onClick={() => void rollback(item)}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          <IconRotate2 size={14} />
+                          回退到 v{item.previousVersion}
+                        </Button>
+                      )}
+                    </div>
+                  ) : hasUpdate ? (
                     <Button
-                      disabled={busy || !page.models.length}
-                      onClick={() => void chat(item.profile!)}
+                      disabled={busy || !page.models.length || !resolved}
+                      onClick={() => void update(item)}
                       size="sm"
                       variant="outline"
                     >
-                      {opening === item.profile ? '正在连接…' : '新建会话'}
-                      <IconArrowUpRight size={14} />
+                      {itemConflicts.length ? '确认更新' : '更新'}
                     </Button>
+                  ) : item.installedVersion !== undefined && item.installedVersion > item.version ? (
+                    <span className="text-xs text-muted-foreground">已使用 v{item.installedVersion}</span>
                   ) : (
                     <Button
-                      disabled={busy || blocked}
+                      disabled={busy || installBlocked}
                       onClick={() => void catalog.install([item.id], choices)}
                       size="sm"
                       variant="outline"
@@ -157,6 +246,25 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
                   }}
                   page={page}
                 />
+                {hasUpdate && (
+                  <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <IconDownload size={14} />
+                    当前已安装 v{item.installedVersion}，可更新到 v{item.version}
+                  </p>
+                )}
+                {!!itemConflicts.length && hasUpdate && (
+                  <ConflictList
+                    conflicts={itemConflicts}
+                    disabled={busy}
+                    onResolution={(path, value) =>
+                      setResolutions(current => ({
+                        ...current,
+                        [item.id]: { ...(current[item.id] ?? {}), [path]: value }
+                      }))
+                    }
+                    resolutions={itemResolutions}
+                  />
+                )}
                 <div aria-live="polite" className="empty:hidden">
                   {item.profile && <p className="text-xs text-emerald-600 dark:text-emerald-400">已安装</p>}
                   {item.profile && unavailable === item.profile && (
@@ -262,4 +370,45 @@ function ReleaseDetails({ item, page, busy, choice, onChoice }: ReleaseDetailsPr
       )}
     </>
   )
+}
+
+interface ConflictListProps {
+  conflicts: SaaSUpdateConflict[]
+  resolutions: Record<string, SaaSUpdateResolution>
+  disabled: boolean
+  onResolution: (path: string, value: SaaSUpdateResolution) => void
+}
+
+function ConflictList({ conflicts, resolutions, disabled, onResolution }: ConflictListProps) {
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-300/70 bg-amber-50/60 p-3 dark:border-amber-700/60 dark:bg-amber-950/20">
+      <p className="flex items-center gap-1 text-xs font-medium text-amber-800 dark:text-amber-200">
+        <IconAlertTriangle size={14} />
+        本地文件和新版本都已修改，请逐项选择
+      </p>
+      {conflicts.map(conflict => (
+        <label className="flex flex-wrap items-center gap-2 text-xs" key={conflict.path}>
+          <code className="min-w-0 flex-1 break-all">{conflict.path}</code>
+          <span className="text-muted-foreground">
+            本地 {shortHash(conflict.local_sha256)} · 新版 {shortHash(conflict.release_sha256)}
+          </span>
+          <select
+            aria-label={'冲突处理 ' + conflict.path}
+            className="rounded-md border bg-background px-2 py-1"
+            disabled={disabled}
+            onChange={event => onResolution(conflict.path, event.currentTarget.value as SaaSUpdateResolution)}
+            value={resolutions[conflict.path] ?? ''}
+          >
+            <option value="">选择处理方式</option>
+            <option value="local">保留本地</option>
+            <option value="release">使用新版本</option>
+          </select>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+function shortHash(value: string | null) {
+  return value ? value.slice(0, 8) : '不存在'
 }

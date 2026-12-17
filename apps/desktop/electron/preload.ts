@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     leaveEnterprise: () => ipcRenderer.invoke('hermes:saas-account:leaveEnterprise'),
     catalog: cursor => ipcRenderer.invoke('hermes:saas-account:catalog', cursor),
     installRelease: request => ipcRenderer.invoke('hermes:saas-account:installRelease', request),
+    updateRelease: request => ipcRenderer.invoke('hermes:saas-account:updateRelease', request),
+    rollbackRelease: request => ipcRenderer.invoke('hermes:saas-account:rollbackRelease', request),
     startTask: input => ipcRenderer.invoke('hermes:saas-account:startTask', input),
     bindTask: input => ipcRenderer.invoke('hermes:saas-account:bindTask', input),
     openJoin: () => ipcRenderer.invoke('hermes:saas-account:openJoin'),

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -9,11 +18,15 @@ import { afterEach, test, vi } from 'vitest'
 
 import { createReleaseCatalog } from './saas-catalog'
 import {
+  canonicalReleaseManifest,
   digest,
   installedCopy,
+  installedForProfile,
   installRelease,
   type ReleaseScope,
+  rollbackRelease,
   type SaaSReleaseManifest,
+  updateRelease,
   validateReleasePath,
   verifyPreview,
   verifyReleaseArchive,
@@ -60,6 +73,49 @@ function response(data: BodyInit = new Uint8Array(archive)) {
 
 const download = async () => response()
 const confirm = async () => undefined
+
+function nextRelease() {
+  const files = verifyReleaseArchive(manifest, archive)
+  files['SOUL.md'] = Buffer.from('remote soul\n')
+  const nextArchive = Buffer.from(zipSync(files))
+  const nextManifest: SaaSReleaseManifest = {
+    ...structuredClone(manifest),
+    release_id: randomUUID(),
+    version: 2,
+    revision: 2,
+    changes: '第二版更新',
+    bytes: nextArchive.length,
+    sha256: digest(nextArchive),
+    files: Object.entries(files).map(([file, data]) => ({
+      path: file,
+      bytes: data.byteLength,
+      sha256: digest(data)
+    }))
+  }
+  return { manifest: nextManifest, archive: nextArchive }
+}
+
+function releaseResponse(bundle: ReturnType<typeof nextRelease>) {
+  return new Response(bundle.archive, { headers: { 'X-Content-SHA256': bundle.manifest.sha256 } })
+}
+
+function signedNextRelease() {
+  const bundle = nextRelease()
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const raw = Buffer.from(publicKey.export({ format: 'der', type: 'spki' })).subarray(-32)
+  const signed: SaaSReleaseManifest = {
+    ...bundle.manifest,
+    key_id: digest(raw),
+    signature: ''
+  }
+  signed.signature = sign(null, canonicalReleaseManifest(signed), privateKey).toString('base64')
+  return {
+    ...bundle,
+    manifest: signed,
+    keys: { [signed.key_id]: raw.toString('base64') },
+    row: { ...signed, id: signed.release_id, created_at: '2026-12-17T00:00:00Z', manifest: signed }
+  }
+}
 
 test('shared Ed25519 vectors distinguish bad signature from a valid signature over a wrong digest', () => {
   const verify = (data: SaaSReleaseManifest) =>
@@ -301,6 +357,42 @@ function service() {
   return { ...catalog, models, scope, get, guard, fetchZip }
 }
 
+function updateService() {
+  const scope = owner()
+  const next = signedNextRelease()
+  const models = { models: [model], labels: { [model]: 'Flash' }, default: model }
+  const allKeys = { ...keys, ...next.keys }
+  const get = vi.fn(async (route: string) => {
+    if (route.endsWith('/release-keys')) {
+      return allKeys
+    }
+    if (route.includes('/models?')) {
+      return models
+    }
+    if (route.includes('/catalog?')) {
+      return { items: [next.row], next_cursor: null }
+    }
+    if (route.includes('/releases/' + next.manifest.release_id + '/manifest')) {
+      return next.manifest
+    }
+    if (route.includes('/releases/' + manifest.release_id + '/manifest')) {
+      return manifest
+    }
+    return next.manifest
+  })
+  const guard = vi.fn()
+  const fetchZip = vi.fn(async (route: string) =>
+    route.includes(next.manifest.release_id) ? releaseResponse(next) : response()
+  )
+  const catalog = createReleaseCatalog(async () => ({
+    scope,
+    guard,
+    get: get as <T>(url: string) => Promise<T>,
+    download: fetchZip
+  }))
+  return { ...catalog, models, scope, next, get, guard, fetchZip }
+}
+
 test('catalog exposes tools without connection URL, forwards cursors and deduplicates installs', async () => {
   const app = service()
   const cursor = randomUUID()
@@ -366,4 +458,180 @@ test('rechecks model access after transfer before the staged folder becomes visi
   await assert.rejects(app.install({ id: item.id, manifest_sha256: item.manifest_sha256 }), /model_denied/)
   assert.equal(installedCopy(app.scope, manifest), undefined)
   assert.deepEqual(readdirSync(app.scope.hermesHome), ['profiles'])
+})
+
+test('catalog revalidates a v2 release and refuses to publish after model access is withdrawn', async () => {
+  const app = updateService()
+  const installed = await app.install({
+    id: manifest.release_id,
+    manifest_sha256: digest(canonicalReleaseManifest(manifest))
+  })
+  const input = {
+    id: app.next.manifest.release_id,
+    manifest_sha256: digest(canonicalReleaseManifest(app.next.manifest)),
+    profile: installed.profile
+  }
+  const updated = await app.update(input)
+  assert.equal(updated.status, 'updated')
+
+  const withdrawn = updateService()
+  const old = await withdrawn.install({
+    id: manifest.release_id,
+    manifest_sha256: digest(canonicalReleaseManifest(manifest))
+  })
+  withdrawn.fetchZip.mockImplementationOnce(async () => {
+    withdrawn.models.models = []
+    return releaseResponse(withdrawn.next)
+  })
+  await assert.rejects(
+    withdrawn.update({
+      id: withdrawn.next.manifest.release_id,
+      manifest_sha256: digest(canonicalReleaseManifest(withdrawn.next.manifest)),
+      profile: old.profile
+    }),
+    /model_denied/
+  )
+  assert.equal(
+    JSON.parse(
+      readFileSync(path.join(withdrawn.scope.hermesHome, 'profiles', old.profile, 'saas-release.json'), 'utf8')
+    ).version,
+    1
+  )
+})
+
+test('catalog refuses rollback when the target release is no longer downloadable', async () => {
+  const app = updateService()
+  const installed = await app.install({
+    id: manifest.release_id,
+    manifest_sha256: digest(canonicalReleaseManifest(manifest))
+  })
+  const input = {
+    id: app.next.manifest.release_id,
+    manifest_sha256: digest(canonicalReleaseManifest(app.next.manifest)),
+    profile: installed.profile
+  }
+  await app.update(input)
+  const originalGet = app.get.getMockImplementation()!
+  app.get.mockImplementation(async (route: string) => {
+    if (route.includes('/releases/' + manifest.release_id + '/manifest')) {
+      throw Object.assign(new Error('not found'), { status: 404 })
+    }
+    return originalGet(route)
+  })
+  await assert.rejects(
+    app.rollback({ profile: installed.profile, release_id: manifest.release_id }),
+    /release_rollback_missing/
+  )
+})
+
+test('previews conflicts without changing v1, updates in place, and preserves personal state', async () => {
+  const scope = owner()
+  const first = await installRelease(scope, manifest, model, download, confirm)
+  const profile = path.join(scope.hermesHome, 'profiles', first.profile)
+  writeFileSync(path.join(profile, 'SOUL.md'), 'local soul\n')
+  writeFileSync(
+    path.join(profile, 'config.yaml'),
+    JSON.stringify({ model: { default: model }, mcp_servers: { crm: { token: 'old' } } })
+  )
+  writeFileSync(path.join(profile, 'sessions', 'existing.json'), 'session')
+  writeFileSync(path.join(profile, 'memories', 'MEMORY.md'), 'memory')
+  writeFileSync(path.join(profile, 'workspace', 'notes.txt'), 'workspace')
+  const bundle = nextRelease()
+  const current = installedForProfile(scope, first.profile)!
+  let confirmed = 0
+  const conflict = await updateRelease(
+    scope,
+    current,
+    bundle.manifest,
+    model,
+    async () => releaseResponse(bundle),
+    async () => {
+      confirmed++
+    }
+  )
+  assert.equal(conflict.status, 'conflict')
+  assert.equal(confirmed, 0)
+  assert.equal(readFileSync(path.join(profile, 'SOUL.md'), 'utf8'), 'local soul\n')
+  assert.equal(JSON.parse(readFileSync(path.join(profile, 'saas-release.json'), 'utf8')).version, 1)
+
+  const applied = await updateRelease(
+    scope,
+    current,
+    bundle.manifest,
+    model,
+    async () => releaseResponse(bundle),
+    async () => {
+      confirmed++
+    },
+    { 'SOUL.md': 'local' }
+  )
+  assert.equal(applied.status, 'updated')
+  assert.equal(confirmed, 1)
+  assert.equal(readFileSync(path.join(profile, 'SOUL.md'), 'utf8'), 'local soul\n')
+  assert.equal(readFileSync(path.join(profile, 'sessions', 'existing.json'), 'utf8'), 'session')
+  assert.equal(readFileSync(path.join(profile, 'memories', 'MEMORY.md'), 'utf8'), 'memory')
+  assert.equal(readFileSync(path.join(profile, 'workspace', 'notes.txt'), 'utf8'), 'workspace')
+  assert.deepEqual(JSON.parse(readFileSync(path.join(profile, 'config.yaml'), 'utf8')).mcp_servers, {})
+  assert.equal(JSON.parse(readFileSync(path.join(profile, 'saas-release.json'), 'utf8')).version, 2)
+})
+
+test('rolls back only after the target release remains authorized and resets MCP grants', async () => {
+  const scope = owner()
+  const first = await installRelease(scope, manifest, model, download, confirm)
+  const profile = path.join(scope.hermesHome, 'profiles', first.profile)
+  writeFileSync(path.join(profile, 'sessions', 'existing.json'), 'session')
+  const bundle = nextRelease()
+  const current = installedForProfile(scope, first.profile)!
+  const applied = await updateRelease(
+    scope,
+    current,
+    bundle.manifest,
+    model,
+    async () => releaseResponse(bundle),
+    confirm
+  )
+  assert.equal(applied.status, 'updated')
+  const latest = installedForProfile(scope, first.profile)!
+  const target = latest.receipt.history?.[0]
+  assert.ok(target)
+  writeFileSync(
+    path.join(profile, 'config.yaml'),
+    JSON.stringify({ model: { default: model }, mcp_servers: { crm: {} } })
+  )
+  const rolledBack = await rollbackRelease(scope, latest, target!, model, confirm)
+  assert.equal(rolledBack.status, 'rolled_back')
+  assert.equal(JSON.parse(readFileSync(path.join(profile, 'saas-release.json'), 'utf8')).version, 1)
+  assert.equal(readFileSync(path.join(profile, 'sessions', 'existing.json'), 'utf8'), 'session')
+  assert.deepEqual(JSON.parse(readFileSync(path.join(profile, 'config.yaml'), 'utf8')).mcp_servers, {})
+})
+
+test('keeps v1 usable after an interrupted v2 update and recovers a displaced profile journal', async () => {
+  const scope = owner()
+  const first = await installRelease(scope, manifest, model, download, confirm)
+  const current = installedForProfile(scope, first.profile)!
+  const bundle = nextRelease()
+  await assert.rejects(
+    updateRelease(
+      scope,
+      current,
+      bundle.manifest,
+      model,
+      async () => {
+        throw new Error('network interrupted')
+      },
+      confirm
+    ),
+    /network interrupted/
+  )
+  assert.equal(JSON.parse(readFileSync(path.join(current.directory, 'saas-release.json'), 'utf8')).version, 1)
+
+  const displacedRoot = mkdtempSync(path.join(scope.hermesHome, '.saas-recovery-'))
+  const displaced = path.join(displacedRoot, 'previous-profile')
+  renameSync(current.directory, displaced)
+  writeFileSync(
+    path.join(scope.hermesHome, '.saas-update-journal.json'),
+    JSON.stringify({ directory: current.directory, stage: path.join(displacedRoot, 'missing-stage'), displaced })
+  )
+  assert.equal(installedCopy(scope, manifest)?.profile, first.profile)
+  assert.equal(existsSync(path.join(scope.hermesHome, '.saas-update-journal.json')), false)
 })

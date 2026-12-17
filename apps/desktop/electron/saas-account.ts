@@ -548,6 +548,8 @@ export function registerSaaSAccount(
     },
     catalog: releases.catalog,
     installRelease: releases.install,
+    updateRelease: releases.update,
+    rollbackRelease: releases.rollback,
     startTask,
     bindTask,
     openJoin: async () => {

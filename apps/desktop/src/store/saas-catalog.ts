@@ -1,7 +1,13 @@
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { atom } from 'nanostores'
 
-import type { SaaSAccountBridge, SaaSCatalogResponse, SaaSReleasePreview } from '../../electron/saas-account-types'
+import type {
+  SaaSAccountBridge,
+  SaaSCatalogResponse,
+  SaaSReleasePreview,
+  SaaSUpdateResolution,
+  SaaSUpdateResult
+} from '../../electron/saas-account-types'
 
 interface CatalogState {
   page: SaaSCatalogResponse | null
@@ -40,6 +46,18 @@ export function releaseProblem(error: unknown) {
   if (message.includes('release_model_denied')) {
     return '模型权限已变化，请刷新目录后选择可用模型。'
   }
+  if (message.includes('release_update_conflict')) {
+    return '本地文件和新版本都已修改，请先处理冲突。'
+  }
+  if (message.includes('release_update_not_newer')) {
+    return '当前已是最新版本，请刷新目录。'
+  }
+  if (message.includes('release_rollback_missing')) {
+    return '回退版本已撤回或不再对当前部门开放。'
+  }
+  if (message.includes('release_update_recovery_required')) {
+    return '上次更新未完成，请重启桌面端后重试。'
+  }
   if (/release_download|saas_account_unavailable|network|timeout|terminated|aborted/i.test(message)) {
     return '下载中断，请检查网络后重试。'
   }
@@ -67,7 +85,7 @@ async function connectAssistant(profile: string): Promise<boolean> {
 }
 
 export function createCatalogStore(
-  bridge: Pick<SaaSAccountBridge, 'catalog' | 'installRelease'>,
+  bridge: Pick<SaaSAccountBridge, 'catalog' | 'installRelease' | 'updateRelease' | 'rollbackRelease'>,
   activate = connectAssistant
 ) {
   const state = atom<CatalogState>(empty())
@@ -151,5 +169,91 @@ export function createCatalogStore(
       state.set({ ...state.get(), queue: state.get().queue.slice(1), failures })
     }
   }
-  return { state, reset, read, install, ready }
+
+  async function update(
+    id: string,
+    profile: string,
+    resolutions: Record<string, SaaSUpdateResolution> = {},
+    model?: string
+  ): Promise<SaaSUpdateResult | undefined> {
+    const { page, loading, queue } = state.get()
+    if (!page || loading || queue.length || !bridge.updateRelease) {
+      return
+    }
+    const item = page.items.find(row => row.id === id)
+    if (!item || !item.updateAvailable || !profile) {
+      return
+    }
+    const revision = generation
+    state.set({ ...state.get(), queue: [id] })
+    const failures = { ...state.get().failures }
+    delete failures[id]
+    try {
+      const result = await bridge.updateRelease({
+        id,
+        manifest_sha256: item.manifest_sha256,
+        profile,
+        model,
+        resolutions
+      })
+      if (revision !== generation) {
+        return result
+      }
+      if (result.status === 'updated') {
+        const current = state.get().page
+        if (current) {
+          state.set({
+            ...state.get(),
+            page: {
+              ...current,
+              items: current.items.map(row =>
+                row.id === id
+                  ? {
+                      ...row,
+                      profile: result.profile,
+                      installedVersion: result.version,
+                      installedModel: result.model,
+                      updateAvailable: false
+                    }
+                  : row
+              )
+            }
+          })
+        }
+      }
+      return result
+    } catch (error) {
+      if (revision === generation) {
+        failures[id] = releaseProblem(error)
+      }
+      return
+    } finally {
+      if (revision === generation) {
+        state.set({ ...state.get(), queue: [], failures })
+      }
+    }
+  }
+
+  async function rollback(profile: string, releaseId?: string): Promise<SaaSUpdateResult | undefined> {
+    const { page, loading, queue } = state.get()
+    if (!page || loading || queue.length || !bridge.rollbackRelease || !profile) {
+      return
+    }
+    const revision = generation
+    state.set({ ...state.get(), queue: [profile] })
+    try {
+      const result = await bridge.rollbackRelease({ profile, release_id: releaseId })
+      if (revision === generation) {
+        state.set({ ...state.get(), queue: [] })
+      }
+      return result
+    } catch (error) {
+      if (revision === generation) {
+        const failures = { ...state.get().failures, [profile]: releaseProblem(error) }
+        state.set({ ...state.get(), queue: [], failures })
+      }
+      return
+    }
+  }
+  return { state, reset, read, install, update, rollback, ready }
 }
