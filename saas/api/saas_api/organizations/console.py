@@ -32,6 +32,7 @@ ICONS = {
     "tenants": "M3 21h18M5 21V4h10v17M15 9h4v12M9 8h2m-2 4h2m-2 4h2",
     "users": "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 3 0 7m1 4q5 1 5 6",
     "calls": "M2 12h5l3-9 4 18 3-9h5",
+    "quota": "M4 6h16M4 12h10M4 18h6m7-5 2 2 4-5",
     "audit": "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
     "departments": "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4",
     "invitations": "M3 5h18v14H3zM3 6l9 7 9-7",
@@ -51,6 +52,7 @@ ENTERPRISE = {
     "connectors": ("MCP 连接", "connectors"),
     "agents": ("助手模板", "agents"),
     "releases": ("发布记录", "releases"),
+    "limits": ("额度管理", "quota"),
 }
 
 
@@ -131,7 +133,11 @@ def shell(
     root = f"/enterprise/{tenant_id}" if tenant_id else "/ops"
     area = "企业管理" if tenant_id else "平台运营"
     groups = (
-        {"组织管理": ("departments", "members", "invitations"), "模型与资源": ("models", "skills", "connectors", "agents", "releases")}
+        {
+            "组织管理": ("departments", "members", "invitations"),
+            "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
+            "计费管理": ("limits",),
+        }
         if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "audit")}
     )
     if status == 403:

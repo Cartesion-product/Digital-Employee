@@ -323,3 +323,15 @@ pre { background: var(--tint) }
 @media (max-width: 700px) {
   .release-meta > div + div { border: 0; padding-left: 0 }
 }
+
+/* Enterprise monthly credit limits */
+.quota-table { min-width: 930px }
+.quota-table th small { display: block; color: var(--sub); font: 12px var(--mono); margin-top: 4px }
+.quota-editor { display: flex; align-items: end; gap: 8px; min-width: 260px }
+.quota-editor label { min-width: 150px; color: var(--sub); font-size: 12px }
+.quota-editor input { min-height: 38px }
+.quota-editor button { flex: none; min-height: 38px; padding-inline: 12px }
+@media (max-width: 760px) {
+  .quota-table { min-width: 870px }
+  .quota-editor { min-width: 245px }
+}

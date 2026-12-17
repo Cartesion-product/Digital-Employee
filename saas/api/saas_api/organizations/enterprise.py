@@ -1,6 +1,7 @@
 """Same-origin administration for enterprise departments."""
 
 from html import escape
+from decimal import Decimal, InvalidOperation
 from secrets import token_urlsafe
 from uuid import UUID
 
@@ -20,6 +21,8 @@ from .departments import (
     department_directory,
 )
 from .console import badge, empty, icon, metrics, shell
+from ..credits import points_to_units, units_to_points
+from ..quotas import QuotaPolicyChange, quota_directory, set_quota_policy
 
 ENTERPRISE_ERRORS = {
     "policy_changed": "权限已变更，请刷新后重新设置。",
@@ -33,6 +36,8 @@ ENTERPRISE_ERRORS = {
     "tenant_not_found": "找不到该企业。",
     "invalid_browser_request": "表单已失效，请重新打开页面。",
     "last_tenant_admin": "请先把管理员角色交接给其他有效成员。",
+    "quota_policy_changed": "此额度已被其他管理员调整，请刷新后重试。",
+    "quota_exceeded": "本月额度不足，请联系企业管理员。",
     "invalid_admin_successor": "请选择另一位正常在职的企业成员。",
     "membership_not_found": "找不到此成员。",
     "membership_inactive": "该成员已退出或被移除。",
@@ -53,6 +58,41 @@ def members_path(tenant_id: UUID) -> str:
 
 def invitations_path(tenant_id: UUID) -> str:
     return f"/enterprise/{tenant_id}/invitations"
+
+
+def limits_path(tenant_id: UUID) -> str:
+    return f"/enterprise/{tenant_id}/limits"
+
+
+def quota_points(units: int | None) -> str:
+    if units is None:
+        return ""
+    return format(units_to_points(units), "f")
+
+
+def quota_row(tenant_id: UUID, scope, csrf: str) -> str:
+    scope_id_name = "department_id" if scope.scope_type == "department" else "membership_id"
+    scope_id = str(scope.scope_id) if scope.scope_id else ""
+    scope_id_field = f'<input type="hidden" name="{scope_id_name}" value="{scope_id}">'
+    limit = "不限" if scope.monthly_limit_units is None else f"{quota_points(scope.monthly_limit_units)} 分"
+    available = "不限" if scope.available_units is None else f"{quota_points(scope.available_units)} 分"
+    revision = f'<input type="hidden" name="expected_revision" value="{scope.revision}">'
+    type_field = f'<input type="hidden" name="scope_type" value="{scope.scope_type}">'
+    value = quota_points(scope.monthly_limit_units)
+    editor = (
+        f'<form class="quota-editor" action="{limits_path(tenant_id)}" method="post">'
+        f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+        f"{type_field}{scope_id_field}{revision}"
+        '<label>每月上限（积分，留空表示不限）'
+        f'<input type="number" name="monthly_limit" min="0" step="0.0001" inputmode="decimal" '
+        f'aria-label="{escape(scope.name, quote=True)}每月上限" value="{escape(value, quote=True)}"></label>'
+        '<button type="submit">保存额度</button></form>'
+    )
+    return (
+        f'<tr><th scope="row">{escape(scope.name)}<small>{scope.scope_type}</small></th>'
+        f"<td>{limit}</td><td>{quota_points(scope.used_units)} 分</td>"
+        f"<td>{quota_points(scope.reserved_units)} 分</td><td>{available}</td><td>{editor}</td></tr>"
+    )
 
 
 def enterprise_problem(tenant_id: UUID, exc: ApiError, path: str, label: str):
@@ -129,6 +169,69 @@ def enterprise_routes(auth: AuthService) -> APIRouter:
     @router.get("/{tenant_id}")
     def home(tenant_id: UUID):
         return RedirectResponse(department_path(tenant_id), status_code=303, headers=HEADERS)
+
+    @router.get("/{tenant_id}/limits")
+    def limits(request: Request, tenant_id: UUID):
+        try:
+            actor = account(request)
+            with auth.sessions() as db:
+                directory = quota_directory(db, tenant_id, actor.id)
+        except ApiError as exc:
+            return enterprise_problem(tenant_id, exc, limits_path(tenant_id), "返回额度管理")
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        rows = "".join(quota_row(tenant_id, scope, csrf) for scope in directory.scopes)
+        notice = (
+            '<p class="quiet">每月按 UTC 自然月统计。留空表示不设上限，填写 0 会阻止新请求。'
+            '降低上限不会取消已经成功的用量或在途预占，额度不足时新请求会被拒绝。</p>'
+        )
+        table = (
+            '<div class="table-wrap"><table class="quota-table"><thead><tr>'
+            '<th scope="col">适用范围</th><th scope="col">每月上限</th><th scope="col">已结算</th>'
+            '<th scope="col">在途预占</th><th scope="col">可用额度</th><th scope="col">设置上限</th>'
+            f"</tr></thead><tbody>{rows}</tbody></table></div>"
+        )
+        response = shell(
+            "额度管理",
+            f"{notice}<p>统计周期 {directory.cycle_start:%Y-%m-%d} 至 {directory.cycle_end:%Y-%m-%d} UTC。</p>{table}",
+            tenant_id=tenant_id,
+            tenant_name=directory.tenant_name,
+            active="limits",
+            email=actor.email,
+            description="为企业、部门和员工分别设置共享积分上限。企业池余额仍是所有适用额度的总资金来源。",
+        )
+        browser_cookie(response, request, csrf)
+        return response
+
+    def save_limit(request: Request, tenant_id: UUID, values: dict[str, str]):
+        actor = account(request)
+        raw = values.pop("monthly_limit", "").strip()
+        try:
+            amount = None if not raw else Decimal(raw)
+            if amount is not None and (not amount.is_finite() or amount < 0):
+                raise ValueError
+            units = 0 if amount == 0 else points_to_units(amount) if amount is not None else None
+            body = QuotaPolicyChange.model_validate(
+                {
+                    "scope_type": values.get("scope_type"),
+                    "department_id": values.get("department_id") or None,
+                    "membership_id": values.get("membership_id") or None,
+                    "monthly_limit_units": units,
+                    "expected_revision": values.get("expected_revision"),
+                }
+            )
+        except (InvalidOperation, ValueError, TypeError):
+            raise ApiError(422, "invalid_request", "Enter a non-negative amount with at most four decimal places") from None
+        with auth.sessions.begin() as db:
+            set_quota_policy(db, tenant_id, actor.id, body, request.state.request_id)
+        return RedirectResponse(limits_path(tenant_id), status_code=303, headers=HEADERS)
+
+    @router.post("/{tenant_id}/limits")
+    async def update_limits(request: Request, tenant_id: UUID):
+        try:
+            values = await posted(request)
+            return await run_in_threadpool(save_limit, request, tenant_id, values)
+        except ApiError as exc:
+            return enterprise_problem(tenant_id, exc, limits_path(tenant_id), "返回额度管理")
 
     @router.get("/{tenant_id}/departments")
     def departments(request: Request, tenant_id: UUID):

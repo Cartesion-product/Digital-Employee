@@ -82,10 +82,16 @@ class CreditLedgerEntry(Base):
         ),
         UniqueConstraint("account_id", "id", name="uq_credit_entry_account_id"),
         UniqueConstraint("reverses_entry_id", name="uq_credit_entry_reversal"),
+        UniqueConstraint("reservation_id", name="uq_credit_entry_reservation"),
         ForeignKeyConstraint(
             ("account_id", "lot_id"),
             ("credit_lots.account_id", "credit_lots.id"),
             name="fk_credit_entry_lot",
+        ),
+        ForeignKeyConstraint(
+            ("account_id", "reservation_id"),
+            ("credit_reservations.account_id", "credit_reservations.id"),
+            name="fk_credit_entry_reservation",
         ),
         ForeignKeyConstraint(
             ("account_id", "reverses_entry_id"),
@@ -93,8 +99,12 @@ class CreditLedgerEntry(Base):
             name="fk_credit_entry_reversal_account",
         ),
         CheckConstraint(
-            "(entry_type = 'grant' AND amount_units > 0 AND lot_id IS NOT NULL AND reverses_entry_id IS NULL) OR "
-            "(entry_type = 'reversal' AND amount_units < 0 AND lot_id IS NOT NULL AND reverses_entry_id IS NOT NULL)",
+            "(entry_type = 'grant' AND amount_units > 0 AND lot_id IS NOT NULL AND reverses_entry_id IS NULL "
+            "AND reservation_id IS NULL) OR "
+            "(entry_type = 'reversal' AND amount_units < 0 AND lot_id IS NOT NULL AND reverses_entry_id IS NOT NULL "
+            "AND reservation_id IS NULL) OR "
+            "(entry_type = 'spend' AND amount_units < 0 AND lot_id IS NULL AND reverses_entry_id IS NULL "
+            "AND reservation_id IS NOT NULL)",
             name="ck_credit_entry_shape",
         ),
         CheckConstraint("amount_units <> 0", name="ck_credit_entry_amount"),
@@ -103,12 +113,13 @@ class CreditLedgerEntry(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     account_id: Mapped[UUID] = mapped_column(ForeignKey("credit_accounts.id"))
-    lot_id: Mapped[UUID] = mapped_column(Uuid)
+    lot_id: Mapped[UUID | None] = mapped_column(Uuid)
     entry_type: Mapped[str] = mapped_column(String(16))
     amount_units: Mapped[int] = mapped_column(BigInteger)
     source_type: Mapped[str] = mapped_column(String(32))
     source_key: Mapped[str] = mapped_column(String(120))
     idempotency_key: Mapped[str] = mapped_column(String(120))
+    reservation_id: Mapped[UUID | None] = mapped_column(Uuid)
     reverses_entry_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("credit_ledger_entries.id")
     )

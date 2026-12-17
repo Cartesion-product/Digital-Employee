@@ -13,6 +13,7 @@ from ..auth.routes import access_token, bearer
 from ..auth.schemas import Account
 from ..auth.service import AuthService
 from ..errors import ApiError
+from ..quotas import QuotaDirectory, QuotaPolicyChange, QuotaUsage, member_quota_usage, quota_directory, set_quota_policy
 from .release_routes import release_routes
 from .resource_routes import resource_routes
 from .context import AccountContext, read_context
@@ -239,6 +240,27 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
     ) -> DepartmentRow:
         with auth.sessions.begin() as db:
             return change_department(db, tenant_id, account.id, department_id, body, request.state.request_id)
+
+    @router.get("/tenants/{tenant_id}/limits", response_model=QuotaDirectory)
+    def tenant_limits(tenant_id: UUID, account: Identity) -> QuotaDirectory:
+        with auth.sessions() as db:
+            return quota_directory(db, tenant_id, account.id)
+
+    @router.put("/tenants/{tenant_id}/limits", response_model=QuotaDirectory)
+    def update_tenant_limit(
+        tenant_id: UUID,
+        body: QuotaPolicyChange,
+        account: Identity,
+        request: Request,
+    ) -> QuotaDirectory:
+        with auth.sessions.begin() as db:
+            set_quota_policy(db, tenant_id, account.id, body, request.state.request_id)
+            return quota_directory(db, tenant_id, account.id)
+
+    @router.get("/tenants/{tenant_id}/usage", response_model=QuotaUsage)
+    def tenant_usage(tenant_id: UUID, account: Identity) -> QuotaUsage:
+        with auth.sessions() as db:
+            return member_quota_usage(db, tenant_id, account.id)
 
     router.include_router(release_routes(auth, account_for))
     router.include_router(resource_routes(auth, account_for))

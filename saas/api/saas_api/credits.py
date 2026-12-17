@@ -17,6 +17,7 @@ from .auth.service import AuthService
 from .credits_models import CreditAccount, CreditLedgerEntry, CreditLot
 from .errors import ApiError
 from .organizations.context import read_context
+from .quota_models import CreditReservation, CreditReservationLot
 
 POINT_SCALE = 10_000
 MAX_UNITS = 2**63 - 1
@@ -48,7 +49,7 @@ class CreditBalance(BaseModel):
 
 class CreditEntryView(BaseModel):
     id: UUID
-    entry_type: Literal["grant", "reversal"]
+    entry_type: Literal["grant", "reversal", "spend"]
     amount_units: int
     source_type: str
     source_key: str
@@ -97,6 +98,17 @@ def balance(
             or_(CreditLot.expires_at.is_(None), CreditLot.expires_at > now),
         )
     )
+    reserved = db.scalar(
+        select(func.coalesce(func.sum(CreditReservationLot.reserved_units), 0))
+        .join(CreditReservation, CreditReservation.id == CreditReservationLot.reservation_id)
+        .join(CreditLot, CreditLot.id == CreditReservationLot.lot_id)
+        .where(
+            CreditReservation.account_id == account.id,
+            CreditReservation.status.in_(("reserved", "unknown")),
+            or_(CreditLot.expires_at.is_(None), CreditLot.expires_at > now),
+        )
+    )
+    available = max(0, available - reserved)
     return CreditBalance(
         account_id=account.id,
         space=space,
@@ -248,10 +260,20 @@ def reverse_grant(
             )
         return prior
     lot = db.get(CreditLot, original.lot_id, with_for_update=True)
+    outstanding_reservation = db.scalar(
+        select(func.count())
+        .select_from(CreditReservationLot)
+        .join(CreditReservation, CreditReservation.id == CreditReservationLot.reservation_id)
+        .where(
+            CreditReservationLot.lot_id == original.lot_id,
+            CreditReservation.status.in_(("reserved", "unknown")),
+        )
+    )
     if (
         lot is None
         or lot.remaining_units != original.amount_units
         or account.balance_units < original.amount_units
+        or outstanding_reservation
     ):
         raise ApiError(
             409,
