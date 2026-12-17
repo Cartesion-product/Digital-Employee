@@ -95,18 +95,19 @@ docker compose --profile test stop postgres-test
 
 按 Ctrl+C 结束 API，然后可用 `docker compose stop postgres` 停止开发库并保留数据。
 
-M14 与 M15 的专项目标可单独验证。测试会在隔离 PostgreSQL 中执行迁移、并发账本和额度预占结算、权限检查及账号和企业管理页面请求。
+M14 至 M16 的专项目标可单独验证。测试会在隔离 PostgreSQL 中执行迁移、并发账本和额度预占结算、模型推理计费、运营核对、权限检查及管理页面请求。
 
 ```powershell
 uv run --locked --env-file .env python -m pytest -q tests/test_credits.py
 uv run --locked --env-file .env python -m pytest -q tests/test_quotas.py
+uv run --locked --env-file .env python -m pytest -q tests/test_model_calls.py
 ```
 
 余额与只读流水接口为 `GET /api/v1/credits/balance` 和 `GET /api/v1/credits/entries`。可用 `tenant_id` 查询当前成员获准访问的企业共享池。金额以整数单位返回，1 积分为 10,000 单位。用户不能通过 Web 或公开 API 创建积分。账号页面入口为 `/account/credits`。
 
 ## 平台模型与企业资源库
 
-执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0015_credit_reservations`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，费率只供配置和预览。
+执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0016_model_billing`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
 
 1. 运营登录后打开「模型管理 → 添加模型」。输入服务商、兼容 OpenAI Chat Completions 的 HTTPS 根地址、API 密钥、平台标识、展示名称和上游模型名，按需调整超时和推理参数。平台标识保存后不变，模型地址与密钥可独立更新。迁移前的百炼模型可继续读取 `SAAS_MODEL_ORIGIN` 与 `SAAS_MODEL_KEY`，填写独立密钥后切换到模型自身的配置。
 2. 保存默认下架。点击「试运行 → 确认试运行」会向已配置的服务商发起一次最多 16 个输出 Token 的请求，可能产生上游费用。返回调用详情后可回到目录上架。只有服务端明确设置 `SAAS_MODEL_LOCAL_ORIGINS` 的本机 HTTP 地址可用于模拟联调。多个完整的 `http://127.0.0.1:端口/路径` 用英文逗号分隔。
@@ -121,6 +122,6 @@ uv run --locked --env-file .env python -m pytest -q tests/test_quotas.py
 
 ## 助手发布与签名
 
-M10 发布功能从迁移 `0012_releases` 开始。部署先将数据库升级至最新迁移 `0015_credit_reservations`，再重启 API。管理员由「助手模板 → 下载前预览」发布，员工通过「账号设置 → 工作空间 → 部门助手目录」获取签名清单和 ZIP。私有包与版本数据一起备份。运行 `uv run --locked --env-file .env python -m pytest -q tests/test_releases.py` 使用隔离 PostgreSQL 和一次性测试签名密钥。
+M10 发布功能从迁移 `0012_releases` 开始。部署先将数据库升级至当前迁移头，再重启 API。管理员由「助手模板 → 下载前预览」发布，员工通过「账号设置 → 工作空间 → 部门助手目录」获取签名清单和 ZIP。私有包与版本数据一起备份。运行 `uv run --locked --env-file .env python -m pytest -q tests/test_releases.py` 使用隔离 PostgreSQL 和一次性测试签名密钥。
 
 部署时通过密钥管理服务单独提供 `SAAS_RELEASE_KEY`，值为 32 字节 Ed25519 私钥的标准 Base64 编码，所有实例共享。它与 `SAAS_DATA_KEY` 分开。使用本机数据库且未设置时，首次需要签名密钥会在服务账号目录创建 `~/.zeroth/saas-release.key`，请单独保存。轮换前保留旧的原始公钥，在 `SAAS_RELEASE_PUBLIC_KEYS` 中用空格分隔各个旧公钥的 Base64 值，确保仍需下载的历史版本能验签。密钥缺失或验签失败会中止获取。详见[发布契约](../docs/backend.md#m10-发布契约)。

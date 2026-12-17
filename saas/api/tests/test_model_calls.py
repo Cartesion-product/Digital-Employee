@@ -2,6 +2,7 @@ import asyncio
 import json
 from html import unescape
 from io import BytesIO
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from uuid import UUID, uuid4
@@ -12,6 +13,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from saas_api import inference
 from saas_api.catalog import PlatformModel
+from saas_api.credits import grant_credits
+from saas_api.credits_models import CreditAccount, CreditLedgerEntry
+from saas_api.quota_models import CreditReservation
 from saas_api.model_calls import ModelCall, Recorder
 from saas_api.organizations.models import AuditEvent
 from saas_api.vault import unseal
@@ -241,3 +245,182 @@ def test_connection_cancel_records_partial_response(auth_client, organization, p
         record = db.get(ModelCall, ref)
         assert record.state == "interrupted" and record.error == "客户端断开连接"
         assert result.closed and unseal(f"response:{ref}", record.response_body) == partial
+
+
+def test_model_call_reserves_and_settles_personal_credits(auth_client, organization, provider, monkeypatch):
+    engine, accounts, *_ = organization
+    client = auth_client
+    url, received = provider
+    _, data = configure(client, engine, url)
+    csrf = data["csrf"]
+    with Session(engine) as db, db.begin():
+        model = db.scalar(select(PlatformModel).where(PlatformModel.code == DATA["code"]))
+        account = db.scalar(
+            select(CreditAccount).where(
+                CreditAccount.personal_workspace_id == accounts["employee"]["personal_workspace_id"]
+            )
+        )
+        grant_credits(
+            db,
+            account.id,
+            Decimal(100),
+            source_type="test-model-billing",
+            source_key="employee",
+            idempotency_key="test-model-billing-employee",
+        )
+        model_id = model.id
+    rate = {"csrf": csrf, "revision": "2", "input_points": "1", "output_points": "2"}
+    assert client.post(f"/ops/models/{model_id}/rates", data=rate).status_code == 200
+    headers = signed_in(client, "employee@example.com")
+    task = client.post("/api/v1/tasks", headers=headers, json={
+        "space": {"kind": "personal"}, "request_id": str(uuid4()),
+    }).json()["task_id"]
+    result = client.post(f"/api/v1/tasks/{task}/chat/completions", headers=headers, json={
+        "model": DATA["code"], "messages": [{"role": "user", "content": "settle"}],
+        "max_tokens": 900,
+    })
+    assert result.status_code == 200
+    ref = UUID(result.headers["X-Request-ID"])
+    with Session(engine) as db:
+        call = db.get(ModelCall, ref)
+        account = db.scalar(select(CreditAccount).where(
+            CreditAccount.personal_workspace_id == accounts["employee"]["personal_workspace_id"]
+        ))
+        entries = db.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.account_id == account.id, CreditLedgerEntry.entry_type == "spend"
+        )).all()
+        assert call.billing_state == "settled" and call.charged_units == 2
+        assert call.rate_revision == 3 and call.input_rate_units == 10000 and call.output_rate_units == 20000
+        assert len(entries) == 1 and entries[0].amount_units == -2
+        assert account.balance_units == 999998
+    assert received[-1][1] is True
+
+    failed = client.post(f"/api/v1/tasks/{task}/chat/completions", headers=headers, json={
+        "model": DATA["code"], "messages": [{"role": "user", "content": "error"}],
+    })
+    assert failed.status_code == 502
+    failed_ref = UUID(failed.headers["X-Request-ID"])
+    with Session(engine) as db:
+        failed_call = db.get(ModelCall, failed_ref)
+        reservation = db.scalar(select(CreditReservation).where(CreditReservation.id == failed_call.reservation_id))
+        account = db.scalar(select(CreditAccount).where(
+            CreditAccount.personal_workspace_id == accounts["employee"]["personal_workspace_id"]
+        ))
+        assert failed_call.billing_state == "unknown" and failed_call.charged_units is None
+        assert reservation.status == "unknown"
+        assert account.balance_units == 999998
+
+    web_login(client, "operator@example.com")
+    detail = client.get(f"/ops/calls/{failed_ref}")
+    assert detail.status_code == 200 and "待核对的积分预占" in detail.text
+    csrf = hidden(detail, "csrf")
+    overage = client.post(f"/ops/calls/{failed_ref}/reconcile", data={
+        "csrf": csrf, "input_tokens": "10000000", "output_tokens": "0",
+    }, follow_redirects=False)
+    assert overage.status_code == 409 and "实际用量超过预占额度，当前没有补扣" in overage.text
+    with Session(engine) as db:
+        failed_call = db.get(ModelCall, failed_ref)
+        reservation = db.get(CreditReservation, failed_call.reservation_id)
+        assert failed_call.billing_state == "unknown" and reservation.status == "unknown"
+    reconciled = client.post(f"/ops/calls/{failed_ref}/reconcile", data={
+        "csrf": csrf, "input_tokens": "130", "output_tokens": "15",
+    }, follow_redirects=False)
+    assert reconciled.status_code == 303, reconciled.text
+    with Session(engine) as db:
+        failed_call = db.get(ModelCall, failed_ref)
+        reservation = db.scalar(select(CreditReservation).where(CreditReservation.id == failed_call.reservation_id))
+        assert failed_call.billing_state == "settled" and failed_call.charged_units == 2
+        assert reservation.status == "settled"
+    assert client.post(f"/ops/calls/{failed_ref}/reconcile", data={
+        "csrf": csrf, "input_tokens": "130", "output_tokens": "15",
+    }, follow_redirects=False).status_code == 409
+
+    cannot_release_success = client.post(f"/ops/calls/{ref}/release", data={
+        "csrf": csrf, "confirmed_not_sent": "yes",
+    }, follow_redirects=False)
+    assert cannot_release_success.status_code == 409
+
+    upstream_before_timeout = inference.upstream
+
+    def timeout_before_send(*_args):
+        raise TimeoutError
+
+    monkeypatch.setattr(inference, "upstream", timeout_before_send)
+    not_sent = client.post(f"/api/v1/tasks/{task}/chat/completions", headers=headers, json={
+        "model": DATA["code"], "messages": [{"role": "user", "content": "not-sent"}],
+    })
+    assert not_sent.status_code == 502
+    not_sent_ref = UUID(not_sent.headers["X-Request-ID"])
+    with Session(engine) as db:
+        not_sent_call = db.get(ModelCall, not_sent_ref)
+        not_sent_reservation = db.get(CreditReservation, not_sent_call.reservation_id)
+        assert not_sent_call.billing_state == "unknown" and not_sent_reservation.status == "unknown"
+    detail = client.get(f"/ops/calls/{not_sent_ref}")
+    csrf = hidden(detail, "csrf")
+    released = client.post(f"/ops/calls/{not_sent_ref}/release", data={
+        "csrf": csrf, "confirmed_not_sent": "yes",
+    }, follow_redirects=False)
+    assert released.status_code == 303
+    with Session(engine) as db:
+        not_sent_call = db.get(ModelCall, not_sent_ref)
+        not_sent_reservation = db.get(CreditReservation, not_sent_call.reservation_id)
+        account = db.scalar(select(CreditAccount).where(
+            CreditAccount.personal_workspace_id == accounts["employee"]["personal_workspace_id"]
+        ))
+        assert not_sent_call.billing_state == "released" and not_sent_call.charged_units == 0
+        assert not_sent_reservation.status == "released" and account.balance_units == 999996
+    monkeypatch.setattr(inference, "upstream", upstream_before_timeout)
+
+    tenant_id = organization[2]
+    membership_id = organization[6]
+    department_id = organization[4]
+    with Session(engine) as db, db.begin():
+        enterprise_account = db.scalar(select(CreditAccount).where(CreditAccount.tenant_id == tenant_id))
+        grant_credits(
+            db,
+            enterprise_account.id,
+            Decimal(20),
+            source_type="test-model-billing",
+            source_key="enterprise",
+            idempotency_key="test-model-billing-enterprise",
+        )
+    enterprise_task = client.post("/api/v1/tasks", headers=headers, json={
+        "space": {"kind": "enterprise", "tenant_id": str(tenant_id),
+                  "membership_id": str(membership_id), "department_id": str(department_id)},
+        "request_id": str(uuid4()),
+    }).json()["task_id"]
+    before = len(received)
+    enterprise_result = client.post(f"/api/v1/tasks/{enterprise_task}/chat/completions", headers=headers, json={
+        "model": DATA["code"], "messages": [{"role": "user", "content": "enterprise"}],
+        "max_tokens": 900,
+    })
+    assert enterprise_result.status_code == 200 and len(received) == before + 1
+    enterprise_ref = UUID(enterprise_result.headers["X-Request-ID"])
+    with Session(engine) as db:
+        enterprise_call = db.get(ModelCall, enterprise_ref)
+        enterprise_account = db.scalar(select(CreditAccount).where(CreditAccount.tenant_id == tenant_id))
+        personal_account = db.scalar(select(CreditAccount).where(
+            CreditAccount.personal_workspace_id == accounts["employee"]["personal_workspace_id"]
+        ))
+        enterprise_spend = db.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.account_id == enterprise_account.id, CreditLedgerEntry.entry_type == "spend"
+        )).all()
+        assert enterprise_call.billing_state == "settled" and enterprise_call.charged_units == 2
+        assert len(enterprise_spend) == 1 and enterprise_spend[0].amount_units == -2
+        assert enterprise_account.balance_units == 199998
+        assert personal_account.balance_units == 999996
+
+    other_headers = signed_in(client, "other@example.com")
+    other_task = client.post("/api/v1/tasks", headers=other_headers, json={
+        "space": {"kind": "personal"}, "request_id": str(uuid4()),
+    }).json()["task_id"]
+    before = len(received)
+    denied = client.post(f"/api/v1/tasks/{other_task}/chat/completions", headers=other_headers, json={
+        "model": DATA["code"], "messages": [{"role": "user", "content": "no credits"}],
+    })
+    assert denied.status_code == 402 and len(received) == before
+    denied_ref = UUID(denied.headers["X-Request-ID"])
+    with Session(engine) as db:
+        denied_call = db.get(ModelCall, denied_ref)
+        assert denied_call.state == "failed" and denied_call.billing_state == "denied"
+        assert denied_call.error == "The personal credit balance has insufficient available credits"

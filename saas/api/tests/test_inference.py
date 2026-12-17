@@ -48,4 +48,4 @@ def test_catalog_and_bound_stream(auth_client, monkeypatch):
     response = client.post(url, headers=headers, json={**body, "base_url": "ignored", "api_key": "ignored"})
     assert response.status_code == 200
     assert response.content.endswith(b"data: [DONE]\n\n")
-    assert calls[-1] == {**body, "enable_thinking": False}
+    assert calls[-1] == {**body, "enable_thinking": False, "max_tokens": 4096}

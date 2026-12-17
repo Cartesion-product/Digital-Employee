@@ -213,7 +213,7 @@ def credits_page(
     rows = "".join(
         "<tr>"
         f'<td><time datetime="{item.created_at.isoformat()}">{item.created_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC</time></td>'
-        f'<td>{"积分入账" if item.entry_type == "grant" else "冲正"}</td>'
+        f'<td>{"积分入账" if item.entry_type == "grant" else "模型调用扣费" if item.entry_type == "spend" else "冲正"}</td>'
         f'<td class="credit-amount">{_points(item.amount_units)} 分</td>'
         f'<td>{escape(item.source_type)}<code>{escape(item.source_key)}</code></td></tr>'
         for item in ledger.items

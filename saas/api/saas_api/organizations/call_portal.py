@@ -3,17 +3,24 @@
 import json
 from datetime import timedelta, timezone
 from html import escape
+from secrets import token_urlsafe
 from uuid import UUID
 
 from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import undefer
+from starlette.concurrency import run_in_threadpool
 
-from ..auth.browser import SESSION_COOKIE
+from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, form, posted
 from ..auth.service import AuthService
+from ..billing import BillingPlan, actual_units
+from ..credits import units_to_points
 from ..errors import ApiError
 from ..model_calls import ModelCall, decode_events
 from ..models import PasswordIdentity
+from ..quota_models import CreditReservation
+from ..quotas import release_reservation, settle_reservation
 from ..task_models import TaskOwner
 from ..vault import unseal
 from .console import badge, empty, icon, metrics, shell
@@ -25,6 +32,17 @@ ROOT = "/ops/calls"
 CHINA = timezone(timedelta(hours=8))
 STATES = {"success": "成功", "failed": "失败", "interrupted": "中断", "running": "进行中"}
 TONES = {"success": "active", "failed": "failed", "interrupted": "failed", "running": "pending"}
+BILLING = {
+    "settled": "已结算",
+    "released": "已释放",
+    "unknown": "待核对",
+    "reserved": "已预占",
+    "unbilled": "未计费",
+    "free": "零费率",
+    "test": "试运行",
+    "denied": "额度拒绝",
+    "not_sent": "未发送",
+}
 
 
 def display(value, fallback="未提供"):
@@ -41,6 +59,12 @@ def duration(value):
     return f"{value:,} 毫秒" if value is not None else "—"
 
 
+def points(value):
+    if value is None:
+        return "—"
+    return f"{units_to_points(value):,.4f}".rstrip("0").rstrip(".") + " 分"
+
+
 def call_row(call, email, tenant, department):
     incoming, outgoing, total = tokens(call)
     return (
@@ -52,6 +76,7 @@ def call_row(call, email, tenant, department):
         f'{"流式" if call.streaming else "普通"}</code></td>'
         f'<td>{duration(call.duration_ms)}<code>首字节 {duration(call.first_byte_ms)}</code></td>'
         f'<td>{display(incoming, "—")} / {display(outgoing, "—")}<code>总计 {display(total, "—")}</code></td>'
+        f'<td>{escape(BILLING.get(call.billing_state, call.billing_state))}<code>扣费 {escape(points(call.charged_units))}</code></td>'
         f'<td><a href="{ROOT}/{call.id}">查看详情 →</a></td></tr>'
     )
 
@@ -88,7 +113,26 @@ def panel(title, value, *, expanded=False):
             f'<summary>{title}</summary><pre>{escape(value)}</pre></details>')
 
 
-def detail(call, email, tenant, department):
+def reconciliation_form(call, csrf):
+    if call.reservation_id is None or call.billing_state not in ("reserved", "unknown"):
+        return ""
+    action = f"{ROOT}/{call.id}"
+    token_fields = (
+        '<label>上游确认输入 Token<input type="number" name="input_tokens" min="0" max="10000000" required></label>'
+        '<label>上游确认输出 Token<input type="number" name="output_tokens" min="0" max="10000000" required></label>'
+    )
+    reconcile_form = form(f"{action}/reconcile", csrf, token_fields, "核对并按费率结算")
+    release_fields = '<label><input type="checkbox" name="confirmed_not_sent" value="yes" required>确认请求从未发送到上游</label>'
+    release_form = form(f"{action}/release", csrf, release_fields, "释放预占")
+    return (
+        '<section class="call-reconciliation"><h2>待核对的积分预占</h2>'
+        '<p role="note">用上游账单或服务商记录填写实际 Token。若超过预占额度，本页不会补扣，需进入后续对账流程。'
+        '只有确认请求从未发出时才释放预占。</p>'
+        + reconcile_form + release_form + "</section>"
+    )
+
+
+def detail(call, email, tenant, department, csrf):
     data = unseal(f"request:{call.id}", call.request_body)
     try:
         messages = json.loads(data).get("messages", [])
@@ -111,7 +155,10 @@ def detail(call, email, tenant, department):
         ("上游 HTTP 状态", call.http_status), ("结束原因", call.finish_reason), ("响应字节数", call.response_bytes),
         ("输入 Token", incoming), ("输出 Token", outgoing), ("总 Token", total),
         ("命中缓存 Token", usage.get("cached_tokens")), ("推理 Token", usage.get("reasoning_tokens")),
-        ("请求字节数", len(data)),
+        ("请求字节数", len(data)), ("计费状态", BILLING.get(call.billing_state, call.billing_state)),
+        ("扣费积分", points(call.charged_units)), ("预占积分", points(call.estimated_units)),
+        ("输入费率（每百万 Token）", points(call.input_rate_units)),
+        ("输出费率（每百万 Token）", points(call.output_rate_units)),
     ]
     metadata = "".join(f"<div><dt>{label}</dt><dd>{display(value)}</dd></div>" for label, value in facts)
     status = badge(STATES[call.state], TONES[call.state])
@@ -134,6 +181,7 @@ def detail(call, email, tenant, department):
         + panel("完整请求 · JSON", data.decode(errors="replace"), expanded=True)
         + (panel("回复正文", text, expanded=True) if text else "")
         + panel(response_label, raw.decode(errors="replace") or "尚未收到响应正文。", expanded=True)
+        + reconciliation_form(call, csrf)
         + "</section>"
     )
 
@@ -183,7 +231,7 @@ def call_routes(auth: AuthService):
             return problem(exc, target="calls")
         if not entries:
             hint = empty("calls", "暂无调用记录", "模型发起请求后，可在此查看耗时、用量和原始内容。")
-            entries = f'<tr><td colspan="7">{hint}</td></tr>'
+            entries = f'<tr><td colspan="8">{hint}</td></tr>'
         options = "".join(f'<option value="{key}"{" selected" if key == state else ""}>{label}</option>'
                           for key, label in STATES.items())
         return shell(
@@ -195,7 +243,7 @@ def call_routes(auth: AuthService):
             f'<label>调用结果<select name="state"><option value="">全部</option>{options}</select></label>'
             f'<button type="submit">筛选</button><a href="{ROOT}">清除</a></form>'
             '<div class="table-wrap"><table><thead><tr><th>时间（北京）</th><th>模型</th><th>账号 / 空间</th>'
-            '<th>结果</th><th>耗时</th><th>输入 / 输出 Token</th><th>审计</th></tr></thead>'
+            '<th>结果</th><th>耗时</th><th>输入 / 输出 Token</th><th>计费</th><th>审计</th></tr></thead>'
             f'<tbody>{entries}</tbody></table></div>'
             '<p class="quiet">用量按上游返回值展示，破折号表示未提供。耗时从发起请求算至读取结束或连接中断。</p>'
             + more(ROOT, next_id, model=model, q=q, state=state),
@@ -205,17 +253,96 @@ def call_routes(auth: AuthService):
     @router.get("/{call_id}")
     def inspect(request: Request, call_id: UUID):
         try:
+            csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
             with auth.sessions.begin() as db:
                 actor = operator(request, db)
                 row = db.execute(records().options(undefer(ModelCall.request_body), undefer(ModelCall.response_body))
                                  .where(ModelCall.id == call_id)).one_or_none()
                 if not row:
                     raise ApiError(404, "call_missing", "没有找到这次模型调用。")
-                content = detail(*row)
+                content = detail(*row, csrf)
                 audit(db, None, actor.id, "operator", "model.call_viewed", call_id, request.state.request_id)
         except ApiError as exc:
             return problem(exc, target="calls")
-        return shell("调用详情", content, active="calls", email=actor.email,
-                     description="系统提示词与请求体以实际发送给上游的内容为准，原始响应保留流式事件顺序。")
+        response = shell("调用详情", content, active="calls", email=actor.email,
+                         description="系统提示词与请求体以实际发送给上游的内容为准，原始响应保留流式事件顺序。")
+        browser_cookie(response, request, csrf)
+        return response
+
+    def resolve_call(request, call_id, values, *, release=False):
+        actor = auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+        with auth.sessions.begin() as db:
+            require_operator(db, actor.id)
+            call = db.scalar(select(ModelCall).where(ModelCall.id == call_id).with_for_update())
+            if call is None or call.reservation_id is None:
+                raise ApiError(404, "call_missing", "没有找到待核对的模型调用。")
+            if call.billing_state not in ("reserved", "unknown"):
+                raise ApiError(409, "call_already_resolved", "这次模型调用已完成计费核对。")
+            reservation = db.get(CreditReservation, call.reservation_id)
+            if reservation is None:
+                raise ApiError(503, "reservation_unavailable", "积分预占记录不可用。")
+            if release:
+                if values.get("confirmed_not_sent") != "yes" or call.state == "success":
+                    raise ApiError(422, "release_confirmation_required", "请确认请求从未发送到上游。")
+                release_reservation(db, reservation.id, confirmed_not_sent=True)
+                call.billing_state = "released"
+                call.charged_units = 0
+                audit(db, None, actor.id, "operator", "model.call_reservation_released", call.id,
+                      request.state.request_id, reason="operator confirmed upstream request was not sent")
+            else:
+                try:
+                    input_tokens = int(values.get("input_tokens", ""))
+                    output_tokens = int(values.get("output_tokens", ""))
+                except ValueError:
+                    raise ApiError(422, "invalid_usage", "请输入非负整数 Token 用量。") from None
+                if min(input_tokens, output_tokens) < 0 or max(input_tokens, output_tokens) > 10_000_000:
+                    raise ApiError(422, "invalid_usage", "Token 用量必须在 0 到 10,000,000 之间。")
+                if call.rate_id is None or call.rate_revision is None or call.input_rate_units is None \
+                        or call.output_rate_units is None:
+                    raise ApiError(409, "rate_snapshot_missing", "该调用没有可用于结算的费率快照。")
+                price = BillingPlan(
+                    rate_id=call.rate_id,
+                    rate_revision=call.rate_revision,
+                    input_rate_units=call.input_rate_units,
+                    output_rate_units=call.output_rate_units,
+                    estimated_units=call.estimated_units or 0,
+                )
+                charged = actual_units({"prompt_tokens": input_tokens, "completion_tokens": output_tokens}, price)
+                if charged is None:
+                    raise ApiError(422, "invalid_usage", "请输入完整的上游 Token 用量。")
+                if charged > reservation.reserved_units:
+                    raise ApiError(409, "reservation_overage", "实际用量超过预占额度，当前不会自动补扣。")
+                settle_reservation(db, reservation.id, charged, actor_id=actor.id,
+                                   request_id=request.state.request_id)
+                call.usage = {
+                    **(call.usage or {}),
+                    "prompt_tokens": input_tokens,
+                    "completion_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                    "operator_reconciled": True,
+                }
+                call.charged_units = charged
+                call.billing_state = "settled"
+                audit(db, None, actor.id, "operator", "model.call_usage_reconciled", call.id,
+                      request.state.request_id,
+                      reason=f"input_tokens={input_tokens}; output_tokens={output_tokens}; charged_units={charged}")
+
+    @router.post("/{call_id}/reconcile")
+    async def reconcile_usage(request: Request, call_id: UUID):
+        try:
+            values = await posted(request)
+            await run_in_threadpool(resolve_call, request, call_id, values)
+        except ApiError as exc:
+            return problem(exc, target="calls")
+        return RedirectResponse(f"{ROOT}/{call_id}", status_code=303, headers=HEADERS)
+
+    @router.post("/{call_id}/release")
+    async def release_usage(request: Request, call_id: UUID):
+        try:
+            values = await posted(request)
+            await run_in_threadpool(resolve_call, request, call_id, values, release=True)
+        except ApiError as exc:
+            return problem(exc, target="calls")
+        return RedirectResponse(f"{ROOT}/{call_id}", status_code=303, headers=HEADERS)
 
     return router

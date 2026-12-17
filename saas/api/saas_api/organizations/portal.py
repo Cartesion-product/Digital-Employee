@@ -65,6 +65,12 @@ OPERATION_ERRORS = {
     "operator_protected": "运营账号不能在此处停用。",
     "user_not_found": "找不到此账号。",
     "call_missing": "没有找到这次模型调用。",
+    "call_already_resolved": "这次模型调用已完成核对，不能重复处理。",
+    "invalid_usage": "请输入有效的输入和输出 Token 数量。",
+    "reservation_overage": "实际用量超过预占额度，当前没有补扣。预占仍保留待核对，请核实上游账单后再提交。",
+    "release_confirmation_required": "只有确认请求从未发送到上游时才能释放预占。",
+    "reservation_unavailable": "积分预占记录不可用，请保留当前状态并检查调用详情。",
+    "rate_snapshot_missing": "缺少这次请求的费率快照，当前未结算。",
     "vault_unavailable": "无法读取原文，请检查服务端数据加密密钥。",
 }
 

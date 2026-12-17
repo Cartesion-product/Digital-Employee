@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from .auth.routes import access_token
 from .auth.service import AuthService
+from .billing import BillingPlan, plan as billing_plan, reserve_for_task
 from .catalog import available_models, require_model
 from .errors import ApiError
 from .model_calls import Recorder
@@ -31,10 +32,11 @@ def prepare(body, model):
     payload.update(model=model.upstream_model, stream=body.get("stream") is True)
     options = dict(model.parameters)
     include_usage = options.pop("include_usage", None)
-    if "max_tokens" in options:
-        requested = payload.pop("max_completion_tokens", payload.get("max_tokens"))
-        if type(requested) is int and requested > 0:
-            options["max_tokens"] = min(options["max_tokens"], requested)
+    output_cap = options.pop("max_tokens", 4096)
+    requested = payload.pop("max_completion_tokens", payload.get("max_tokens"))
+    if type(requested) is int and requested > 0:
+        output_cap = min(output_cap, requested)
+    payload["max_tokens"] = output_cap
     payload.update(options)
     # Keep the user's stream mode and exclude client-controlled endpoint or credential fields.
     if not payload["stream"]:
@@ -77,13 +79,58 @@ class AuditedStream(StreamingResponse):
                 await to_thread.run_sync(self.trace.finish, *self.outcome)
 
 
-def forward(sessions, request_id, task_id, model, data, streaming, *, is_test=False):
+def forward(
+    sessions,
+    request_id,
+    task_id,
+    model,
+    data,
+    streaming,
+    *,
+    is_test=False,
+    owner=None,
+    billing: BillingPlan | None = None,
+):
+    request_id = str(request_id)
     try:
         url, key = resolve(model)
     except ApiError as exc:
-        Recorder(sessions, request_id, task_id, model, data, streaming, "", is_test=is_test).finish("failed", exc.message)
+        Recorder(
+            sessions, request_id, task_id, model, data, streaming, "", is_test=is_test,
+            billing=billing, actor_id=getattr(owner, "user_id", None), billing_state="not_sent",
+        ).finish("failed", exc.message)
         raise
-    trace = Recorder(sessions, request_id, task_id, model, data, streaming, key, is_test=is_test)
+    reservation_id = None
+    if not is_test and owner is not None and billing is not None:
+        try:
+            reservation_id = reserve_for_task(sessions, owner, billing, request_id)
+        except ApiError as exc:
+            Recorder(
+                sessions,
+                request_id,
+                task_id,
+                model,
+                data,
+                streaming,
+                key,
+                billing=billing,
+                actor_id=owner.user_id,
+                billing_state="denied",
+            ).finish("failed", exc.message)
+            raise
+    trace = Recorder(
+        sessions,
+        request_id,
+        task_id,
+        model,
+        data,
+        streaming,
+        key,
+        is_test=is_test,
+        billing=billing,
+        reservation_id=reservation_id,
+        actor_id=getattr(owner, "user_id", None),
+    )
     media = "text/event-stream" if streaming else "application/json"
     result = None
     try:
@@ -140,6 +187,17 @@ def inference_routes(auth: AuthService) -> APIRouter:
         if not isinstance(body.get("messages"), list) or not body["messages"]:
             raise ApiError(422, "messages_required", "Messages required")
         data = prepare(body, model)
-        return forward(auth.sessions, request.state.request_id, task_id, model, data, body.get("stream") is True)
+        with auth.sessions() as db:
+            billing = billing_plan(db, model, data)
+        return forward(
+            auth.sessions,
+            request.state.request_id,
+            task_id,
+            model,
+            data,
+            body.get("stream") is True,
+            owner=owner,
+            billing=billing,
+        )
 
     return router

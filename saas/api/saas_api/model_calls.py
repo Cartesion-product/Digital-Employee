@@ -1,17 +1,21 @@
 """One record per upstream attempt. Keep HTTP credentials out of the audit data."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from http.client import IncompleteRead
 from time import monotonic
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, update
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from .billing import BillingPlan, reconcile
 from .models import Base
 from .vault import seal
+
+logger = logging.getLogger(__name__)
 
 
 class ModelCall(Base):
@@ -20,6 +24,7 @@ class ModelCall(Base):
         Index("ix_calls_time", "started_at", "id"),
         Index("ix_calls_task", "task_id", "started_at"),
         Index("ix_calls_model", "code", "started_at"),
+        Index("ix_model_calls_reservation", "reservation_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -44,6 +49,14 @@ class ModelCall(Base):
     usage: Mapped[dict | None] = mapped_column(JSONB)
     finish_reason: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(String(100))
+    rate_id: Mapped[UUID | None] = mapped_column(ForeignKey("model_rates.id"))
+    rate_revision: Mapped[int | None]
+    input_rate_units: Mapped[int | None] = mapped_column(BigInteger)
+    output_rate_units: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_units: Mapped[int | None] = mapped_column(BigInteger)
+    charged_units: Mapped[int | None] = mapped_column(BigInteger)
+    reservation_id: Mapped[UUID | None] = mapped_column(ForeignKey("credit_reservations.id"))
+    billing_state: Mapped[str] = mapped_column(String(16), default="unbilled", server_default="unbilled")
     request_body: Mapped[bytes] = mapped_column(deferred=True)
     response_body: Mapped[bytes | None] = mapped_column(deferred=True)
 
@@ -108,11 +121,32 @@ def summary(raw: bytes, stream: bool) -> dict:
 
 
 class Recorder:
-    def __init__(self, sessions, request_id, task_id, model, data, streaming, key, *, is_test=False):
+    def __init__(
+        self,
+        sessions,
+        request_id,
+        task_id,
+        model,
+        data,
+        streaming,
+        key,
+        *,
+        is_test=False,
+        billing: BillingPlan | None = None,
+        reservation_id: UUID | None = None,
+        actor_id: UUID | None = None,
+        billing_state: str | None = None,
+    ):
         self.sessions = sessions
         self.id = UUID(request_id)
         self.stream = streaming
         self.key = key.encode()
+        self.billing = billing
+        self.reservation_id = reservation_id
+        self.actor_id = actor_id
+        self.is_test = is_test
+        self.initial_billing_state = billing_state
+        self.finished = False
         self.status = None
         self.upstream_id = None
         self.first = None
@@ -122,6 +156,17 @@ class Recorder:
                 id=self.id, task_id=task_id, model_id=model.id, revision=model.revision,
                 code=model.code, provider=model.provider, upstream_model=model.upstream_model,
                 streaming=streaming, is_test=is_test, state="running", started_at=datetime.now(UTC),
+                rate_id=billing.rate_id if billing else None,
+                rate_revision=billing.rate_revision if billing else None,
+                input_rate_units=billing.input_rate_units if billing else None,
+                output_rate_units=billing.output_rate_units if billing else None,
+                estimated_units=billing.estimated_units if billing else None,
+                reservation_id=reservation_id,
+                billing_state=billing_state or (
+                    "reserved"
+                    if reservation_id
+                    else ("test" if is_test else ("free" if billing and billing.estimated_units == 0 else "unbilled"))
+                ),
                 request_body=seal(f"request:{self.id}", self.clean(data)),
             ))
         self.start = monotonic()
@@ -149,6 +194,9 @@ class Recorder:
         return block
 
     def finish(self, state: str, reason: str | None = None):
+        if self.finished:
+            return
+        self.finished = True
         elapsed = round((monotonic() - self.start) * 1000)
         fields = summary(bytes(self.raw), self.stream and self.status == 200)
         raw = self.clean(bytes(self.raw))
@@ -161,6 +209,36 @@ class Recorder:
             if fields[field]:
                 clean = self.clean(fields[field].encode("utf-8", "replace")).decode(errors="replace")
                 fields[field] = clean.replace("\x00", "")[:100 if field == "finish_reason" else 256]
+        billing_state = (
+            self.initial_billing_state
+            or (
+                "test"
+                if self.is_test
+                else (
+                    "free"
+                    if self.billing is not None and self.billing.estimated_units == 0
+                    else ("not_sent" if self.billing is not None and self.reservation_id is None else "unbilled")
+                )
+            )
+        )
+        charged_units = None
+        if self.reservation_id is not None and self.billing is not None and self.actor_id is not None:
+            try:
+                billing_state, charged_units = reconcile(
+                    self.sessions,
+                    self.reservation_id,
+                    fields.get("usage"),
+                    self.billing,
+                    request_id=self.id.hex,
+                    actor_id=self.actor_id,
+                )
+            except Exception as exc:
+                logger.error("billing reconciliation failed for model call %s (%s)", self.id.hex, type(exc).__name__)
+                # Keep the provider result visible while retaining the reservation for reconciliation.
+                billing_state = "unknown"
+                charged_units = None
+        fields["billing_state"] = billing_state
+        fields["charged_units"] = charged_units
         with self.sessions.begin() as db:
             db.execute(update(ModelCall).where(ModelCall.id == self.id).values(
                 state=state, http_status=self.status, duration_ms=elapsed, first_byte_ms=self.first,

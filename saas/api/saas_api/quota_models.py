@@ -90,6 +90,11 @@ class CreditReservation(Base):
             name="fk_credit_reservation_department",
         ),
         CheckConstraint("reserved_units > 0", name="ck_credit_reservation_reserved"),
+        CheckConstraint(
+            "((tenant_id IS NOT NULL AND membership_id IS NOT NULL AND personal_workspace_id IS NULL) OR "
+            "(tenant_id IS NULL AND membership_id IS NULL AND personal_workspace_id IS NOT NULL))",
+            name="ck_credit_reservation_owner",
+        ),
         CheckConstraint("settled_units IS NULL OR settled_units >= 0", name="ck_credit_reservation_settled"),
         CheckConstraint("cycle_end > cycle_start", name="ck_credit_reservation_cycle"),
         CheckConstraint(
@@ -102,8 +107,9 @@ class CreditReservation(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     account_id: Mapped[UUID] = mapped_column(ForeignKey("credit_accounts.id"))
-    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
-    membership_id: Mapped[UUID] = mapped_column(Uuid)
+    tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id"))
+    membership_id: Mapped[UUID | None] = mapped_column(Uuid)
+    personal_workspace_id: Mapped[UUID | None] = mapped_column(ForeignKey("personal_workspaces.id"))
     department_id: Mapped[UUID | None] = mapped_column(Uuid)
     idempotency_key: Mapped[str] = mapped_column(String(120))
     cycle_start: Mapped[date] = mapped_column(Date)

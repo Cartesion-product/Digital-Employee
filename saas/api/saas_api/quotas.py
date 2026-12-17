@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .credits import MAX_UNITS
 from .credits_models import CreditAccount, CreditLedgerEntry, CreditLot
 from .errors import ApiError
-from .models import PasswordIdentity, User
+from .models import PasswordIdentity, PersonalWorkspace, User
 from .organizations.context import tenant_permissions
 from .organizations.management import audit, get_tenant, require_member
 from .organizations.models import Department, MemberDepartment, Membership
@@ -436,11 +436,96 @@ def reserve_credits(
     return reservation
 
 
+def reserve_personal_credits(
+    db: Session,
+    workspace_id: UUID,
+    actor_id: UUID,
+    amount_units: int,
+    *,
+    idempotency_key: str,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> CreditReservation:
+    """Reserve a personal balance without applying enterprise monthly limits."""
+    if amount_units <= 0 or amount_units > MAX_UNITS:
+        raise ValueError("reservation must be a positive supported integer amount")
+    if not idempotency_key or len(idempotency_key) > 120:
+        raise ValueError("idempotency_key must contain 1 to 120 characters")
+    workspace = db.scalar(
+        select(PersonalWorkspace).where(
+            PersonalWorkspace.id == workspace_id, PersonalWorkspace.user_id == actor_id
+        )
+    )
+    if workspace is None:
+        raise ApiError(403, "personal_workspace_unavailable", "The personal workspace is unavailable")
+    account = db.scalar(
+        select(CreditAccount)
+        .where(CreditAccount.personal_workspace_id == workspace_id)
+        .with_for_update()
+    )
+    if account is None:
+        raise ApiError(503, "credit_account_unavailable", "Credit account is not available")
+    previous = db.scalar(
+        select(CreditReservation)
+        .where(CreditReservation.account_id == account.id, CreditReservation.idempotency_key == idempotency_key)
+        .with_for_update()
+    )
+    if previous is not None:
+        if (
+            previous.personal_workspace_id != workspace_id
+            or previous.reserved_units != amount_units
+            or previous.tenant_id is not None
+        ):
+            raise ApiError(409, "reservation_idempotency_conflict", "The request key was used with different details")
+        return previous
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    cycle_start, cycle_end = monthly_cycle(moment)
+    lots = _available_lots(db, account.id, moment)
+    if sum(available_units for _, available_units in lots) < amount_units:
+        raise ApiError(402, "insufficient_personal_credits", "The personal credit balance has insufficient available credits")
+    reservation = CreditReservation(
+        id=uuid4(),
+        account_id=account.id,
+        tenant_id=None,
+        membership_id=None,
+        personal_workspace_id=workspace_id,
+        department_id=None,
+        idempotency_key=idempotency_key,
+        cycle_start=cycle_start,
+        cycle_end=cycle_end,
+        reserved_units=amount_units,
+        request_id=request_id,
+        status="reserved",
+    )
+    db.add(reservation)
+    db.flush()
+    outstanding = amount_units
+    for lot, available_units in lots:
+        if outstanding == 0:
+            break
+        take = min(outstanding, available_units)
+        if take:
+            db.add(
+                CreditReservationLot(
+                    id=uuid4(),
+                    reservation_id=reservation.id,
+                    account_id=account.id,
+                    lot_id=lot.id,
+                    reserved_units=take,
+                    settled_units=0,
+                )
+            )
+            outstanding -= take
+    db.flush()
+    return reservation
+
+
 def mark_reservation_unknown(db: Session, reservation_id: UUID) -> CreditReservation:
     reservation = db.get(CreditReservation, reservation_id)
     if reservation is None:
         raise ApiError(404, "reservation_not_found", "Credit reservation not found")
-    get_tenant(db, reservation.tenant_id, lock=True)
+    if reservation.tenant_id is not None:
+        get_tenant(db, reservation.tenant_id, lock=True)
     db.scalar(select(CreditAccount).where(CreditAccount.id == reservation.account_id).with_for_update())
     reservation = db.scalar(
         select(CreditReservation)
@@ -460,7 +545,8 @@ def _locked_reservation(db: Session, reservation_id: UUID) -> tuple[CreditReserv
     snapshot = db.get(CreditReservation, reservation_id)
     if snapshot is None:
         raise ApiError(404, "reservation_not_found", "Credit reservation not found")
-    get_tenant(db, snapshot.tenant_id, lock=True)
+    if snapshot.tenant_id is not None:
+        get_tenant(db, snapshot.tenant_id, lock=True)
     account = db.scalar(
         select(CreditAccount).where(CreditAccount.id == snapshot.account_id).with_for_update()
     )
