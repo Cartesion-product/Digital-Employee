@@ -108,6 +108,17 @@ section > * + * { margin-top: 16px }
 .display h2, .spaces h2 { font-size: clamp(30px, 2.85vw, 41px) }
 .display + .spaces, #security { margin-top: 48px }
 .spaces p + p { margin-top: 5px }
+.credit-spaces { display: flex; flex-wrap: wrap; gap: 8px }
+.credit-spaces a { padding: 7px 10px; border: 1px solid var(--line); border-radius: 3px }
+.credit-spaces .active { color: var(--accent); border-color: var(--accent) }
+.credit-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px;
+  border-block: 1px solid var(--line); padding-block: 20px }
+.credit-summary > div { display: grid; gap: 5px }
+.credit-summary > div + div { border-left: 1px solid var(--line); padding-left: 24px }
+.credit-summary span, .credit-summary small, .credit-summary p { color: var(--sub); font-size: 13px }
+.credit-summary strong { font: 300 clamp(32px, 4vw, 52px)/1.05 var(--display); font-variant-numeric: tabular-nums }
+.credit-summary p { grid-column: 1 / -1; margin: 0 }
+.credit-amount { font-variant-numeric: tabular-nums; white-space: nowrap }
 #security h2 {
   width: fit-content; color: var(--bad); padding: 2px 6px; border: 1px solid;
   font: 500 12px/1.35 var(--face); border-radius: 2px;
@@ -258,6 +269,9 @@ pre { background: var(--tint) }
   .metrics dd { font-size: 26px }
   .metrics dt { font-size: 12px }
   .metrics svg { display: none }
+  .credit-summary { gap: 10px }
+  .credit-summary > div + div { padding-left: 10px }
+  .credit-summary strong { font-size: 30px }
   dl > div + div { padding-left: 10px }
   .access-count a { margin-left: 0 }
   .switches { gap: 16px }

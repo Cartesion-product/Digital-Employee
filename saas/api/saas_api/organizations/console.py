@@ -1,6 +1,7 @@
 """Shared server-rendered navigation and components for both management consoles."""
 
 from base64 import b64encode
+from datetime import UTC
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -10,6 +11,7 @@ from fastapi.responses import HTMLResponse
 
 from ..web import HEAD, HEADERS
 from .context import AccountContext
+from ..credits import CreditBalance, CreditEntryPage, units_to_points
 
 # Only this fixed appearance script runs in the console. Login and authorization remain script-free.
 PREFERENCES = Path(__file__).with_name("preferences.js").read_text(encoding="utf-8")
@@ -168,7 +170,8 @@ def account_page(email: str, context: AccountContext, logout: str) -> HTMLRespon
             shortcuts += f'<a class="button" href="{root}">{icon("departments")}企业管理</a>'
     content = (
         f'<section class="account-links"><p>登录邮箱　{escape(email)}</p><div class="inline-actions">'
-        f'{shortcuts}<a class="button" href="/join">{icon("invitations")}接受企业邀请</a></div></section>'
+        f'{shortcuts}<a class="button" href="/account/credits">{icon("audit")}积分与账本</a>'
+        f'<a class="button" href="/join">{icon("invitations")}接受企业邀请</a></div></section>'
         '<section class="display"><h2>显示设置</h2><div class="switches">'
         '<label><input id="contrast" type="checkbox" role="switch">增强对比度</label>'
         '<label><input id="light-mode" type="checkbox" role="switch">浅色模式</label></div></section>'
@@ -179,3 +182,61 @@ def account_page(email: str, context: AccountContext, logout: str) -> HTMLRespon
     )
     return layout("账号设置", content, navigation, root="/account", context="个人空间", area="个人账号",
                   email=email, description="管理登录信息、工作空间和显示偏好。")
+
+
+def _points(units: int) -> str:
+    return format(units_to_points(units), ",.4f").rstrip("0").rstrip(".")
+
+
+def credits_page(
+    email: str,
+    context: AccountContext,
+    balance: CreditBalance,
+    ledger: CreditEntryPage,
+    tenant_id: UUID | None,
+):
+    spaces = [('<a href="/account/credits">个人空间</a>', tenant_id is None)]
+    spaces.extend(
+        (f'<a href="/account/credits?tenant_id={member.tenant_id}">{escape(member.tenant_name)} · 企业共享池</a>',
+         tenant_id == member.tenant_id)
+        for member in context.memberships if "model.invoke" in member.permissions
+    )
+    selector = "<nav class=\"credit-spaces\" aria-label=\"选择积分空间\">" + "".join(
+        f'<span class="badge {"active" if active else ""}">{label}</span>' for label, active in spaces
+    ) + "</nav>"
+    rows = "".join(
+        "<tr>"
+        f'<td><time datetime="{item.created_at.isoformat()}">{item.created_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC</time></td>'
+        f'<td>{"积分入账" if item.entry_type == "grant" else "冲正"}</td>'
+        f'<td class="credit-amount">{_points(item.amount_units)} 分</td>'
+        f'<td>{escape(item.source_type)}<code>{escape(item.source_key)}</code></td></tr>'
+        for item in ledger.items
+    )
+    next_page = (
+        f'<a class="next" href="/account/credits?{("tenant_id=" + str(tenant_id) + "&") if tenant_id else ""}cursor={ledger.next_cursor}">更早记录 →</a>'
+        if ledger.next_cursor else ""
+    )
+    content = (
+        f'{selector}<section class="credit-summary"><div><span>当前可用</span><strong>{_points(balance.available_units)}</strong>'
+        f'<small>积分</small></div><div><span>账户余额</span><strong>{_points(balance.balance_units)}</strong>'
+        '<small>积分 · 已入账累计扣除冲正</small></div><p>积分以 0.0001 分为最小单位。企业空间余额由企业成员共享，实际调用受后续配额规则约束。</p></section>'
+        '<section><h2>积分流水</h2><div class="table-wrap"><table class="responsive"><thead><tr>'
+        '<th>时间</th><th>类型</th><th>变动</th><th>来源</th></tr></thead>'
+        f'<tbody>{rows or "<tr><td colspan=4>暂无积分流水</td></tr>"}</tbody></table></div>{next_page}</section>'
+    )
+    navigation = group("个人账号", nav_item("/account", "账号设置", "account")
+                       + nav_item("/account/credits", "积分与账本", "audit", True)
+                       + nav_item("/join", "接受企业邀请", "invitations"))
+    if "platform.tenants.manage" in context.platform_permissions:
+        navigation += menu(OPS, "/ops", "", {"平台运营": tuple(OPS)})
+    for member in context.memberships:
+        if "tenant.departments.manage" in member.permissions:
+            root = f"/enterprise/{member.tenant_id}"
+            navigation += menu(ENTERPRISE, root, "", {
+                "企业管理": ("departments", "members", "invitations"),
+                "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
+            })
+    return layout(
+        "积分与账本", content, navigation, root="/account", context="积分账户", area="个人账号",
+        email=email, description="查看个人积分和可访问企业共享池的余额与不可覆盖流水。",
+    )

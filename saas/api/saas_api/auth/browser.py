@@ -11,7 +11,8 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
-from ..organizations.console import account_page
+from ..credits import balance as credit_balance, entries as credit_entries
+from ..organizations.console import account_page, credits_page
 from ..organizations.context import read_context
 from ..web import HEAD, HEADERS
 from .desktop import DesktopFlow, validate_request
@@ -261,6 +262,22 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
         logout = form("/account/logout", csrf, "", "退出登录")
         response = account_page(account.email, context, logout)
         browser_cookie(response, request, csrf)
+        return response
+
+    @router.get("/account/credits")
+    def account_credits(request: Request, tenant_id: UUID | None = None, cursor: UUID | None = None):
+        try:
+            account = auth.account(request.cookies.get(SESSION_COOKIE, ""), client="web")
+            with auth.sessions() as db:
+                context = read_context(db, account)
+                summary = credit_balance(db, account, tenant_id)
+                ledger = credit_entries(db, account, tenant_id, cursor, 50)
+        except ApiError as exc:
+            if exc.status == 404:
+                return HTMLResponse("<h1>找不到可访问的积分空间</h1><a href='/account/credits'>返回个人积分</a>",
+                                    status_code=404, headers=HEADERS)
+            return RedirectResponse("/account/login", status_code=303, headers=HEADERS)
+        response = credits_page(account.email, context, summary, ledger, tenant_id)
         return response
 
     def login_form(request: Request, target: str, address: str = "", error: ApiError | None = None):
