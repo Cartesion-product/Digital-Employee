@@ -151,134 +151,48 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
               item.updateAvailable === true ||
               (item.installedVersion !== undefined && item.installedVersion > item.version)
             const currentProfile = profileFor(item)
-            const hasUpdate = item.updateAvailable === true && !!currentProfile
             const itemConflicts = conflicts[item.id] ?? []
             const itemResolutions = resolutions[item.id] ?? {}
-            const resolved = itemConflicts.every(conflict => itemResolutions[conflict.path] !== undefined)
-            const checked = selected.includes(item.id) && !item.profile && !installBlocked
-            const failure = item.error ? releaseProblem(item.error) : failures[item.id]
-            const waiting = queue.includes(item.id)
-            const title = item.name + ' v' + item.version
             return (
-              <article
-                aria-label={title}
-                className="min-w-0 space-y-2 p-4 text-sm [overflow-wrap:anywhere]"
+              <CatalogItem
+                busy={busy}
+                checked={selected.includes(item.id) && !item.profile && !installBlocked}
+                choice={choice}
+                conflicts={itemConflicts}
+                failure={item.error ? releaseProblem(item.error) : failures[item.id]}
+                hasUpdate={item.updateAvailable === true && !!currentProfile}
+                item={item}
                 key={item.id}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="mr-auto flex min-w-0 items-center gap-2 font-medium">
-                    {item.profile ? (
-                      <IconCheck className="shrink-0 text-emerald-600 dark:text-emerald-400" size={17} />
-                    ) : (
-                      <input
-                        aria-label={'选择 ' + title}
-                        checked={checked}
-                        className="size-4 shrink-0 accent-primary"
-                        disabled={busy || installBlocked}
-                        onChange={() =>
-                          setSelected(current =>
-                            checked ? current.filter(id => id !== item.id) : [...current, item.id]
-                          )
-                        }
-                        type="checkbox"
-                      />
-                    )}
-                    <span>{item.name}</span>
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                      v{item.version}
-                    </span>
-                  </label>
-                  {item.profile ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        disabled={busy || !page.models.length}
-                        onClick={() => void chat(item.profile!)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {opening === item.profile ? '正在连接…' : '新建会话'}
-                        <IconArrowUpRight size={14} />
-                      </Button>
-                      {item.previousVersion !== undefined && item.previousReleaseId && (
-                        <Button
-                          aria-label={'回退到 v' + item.previousVersion}
-                          disabled={busy}
-                          onClick={() => void rollback(item)}
-                          size="sm"
-                          variant="ghost"
-                        >
-                          <IconRotate2 size={14} />
-                          回退到 v{item.previousVersion}
-                        </Button>
-                      )}
-                    </div>
-                  ) : hasUpdate ? (
-                    <Button
-                      disabled={busy || !page.models.length || !resolved}
-                      onClick={() => void update(item)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {itemConflicts.length ? '确认更新' : '更新'}
-                    </Button>
-                  ) : item.installedVersion !== undefined && item.installedVersion > item.version ? (
-                    <span className="text-xs text-muted-foreground">已使用 v{item.installedVersion}</span>
-                  ) : (
-                    <Button
-                      disabled={busy || installBlocked}
-                      onClick={() => void catalog.install([item.id], choices)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {installLabel(item, queue, failure)}
-                    </Button>
-                  )}
-                </div>
-                <ReleaseDetails
-                  busy={busy}
-                  choice={choice}
-                  item={item}
-                  onChoice={value => {
-                    setChoices(current => ({ ...current, [item.id]: value }))
-                    if (!value) {
-                      setSelected(current => current.filter(id => id !== item.id))
-                    }
-                  }}
-                  page={page}
-                />
-                {hasUpdate && (
-                  <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <IconDownload size={14} />
-                    当前已安装 v{item.installedVersion}，可更新到 v{item.version}
-                  </p>
-                )}
-                {!!itemConflicts.length && hasUpdate && (
-                  <ConflictList
-                    conflicts={itemConflicts}
-                    disabled={busy}
-                    onResolution={(path, value) =>
-                      setResolutions(current => ({
-                        ...current,
-                        [item.id]: { ...(current[item.id] ?? {}), [path]: value }
-                      }))
-                    }
-                    resolutions={itemResolutions}
-                  />
-                )}
-                <div aria-live="polite" className="empty:hidden">
-                  {item.profile && <p className="text-xs text-emerald-600 dark:text-emerald-400">已安装</p>}
-                  {item.profile && unavailable === item.profile && (
-                    <p className="text-xs text-destructive" role="alert">
-                      本机服务暂未接入此助手，安装已保留。请稍后再点「新建会话」。
-                    </p>
-                  )}
-                  {failure && !waiting && (
-                    <p className="text-xs text-destructive" role="alert">
-                      {failure}
-                    </p>
-                  )}
-                </div>
-              </article>
+                onChat={chat}
+                onChoice={value => {
+                  setChoices(current => ({ ...current, [item.id]: value }))
+                  if (!value) {
+                    setSelected(current => current.filter(id => id !== item.id))
+                  }
+                }}
+                onInstall={() => void catalog.install([item.id], choices)}
+                onResolution={(path, value) =>
+                  setResolutions(current => ({
+                    ...current,
+                    [item.id]: { ...(current[item.id] ?? {}), [path]: value }
+                  }))
+                }
+                onRollback={() => void rollback(item)}
+                onToggle={() =>
+                  setSelected(current =>
+                    selected.includes(item.id)
+                      ? current.filter(id => id !== item.id)
+                      : [...current, item.id]
+                  )
+                }
+                onUpdate={() => void update(item)}
+                opening={opening}
+                page={page}
+                queue={queue}
+                resolutions={itemResolutions}
+                resolved={itemConflicts.every(conflict => itemResolutions[conflict.path] !== undefined)}
+                unavailable={unavailable}
+              />
             )
           })}
         </div>
@@ -289,6 +203,282 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
         </Button>
       )}
     </section>
+  )
+}
+
+interface CatalogItemProps {
+  item: SaaSReleasePreview
+  page: SaaSCatalogResponse
+  busy: boolean
+  checked: boolean
+  choice: string
+  conflicts: SaaSUpdateConflict[]
+  failure?: string
+  hasUpdate: boolean
+  opening?: string
+  queue: string[]
+  resolutions: Record<string, SaaSUpdateResolution>
+  resolved: boolean
+  unavailable?: string
+  onChat: (profile: string) => Promise<void>
+  onChoice: (choice: string) => void
+  onInstall: () => void
+  onResolution: (path: string, value: SaaSUpdateResolution) => void
+  onRollback: () => void
+  onToggle: () => void
+  onUpdate: () => void
+}
+
+function CatalogItem({
+  busy,
+  checked,
+  choice,
+  conflicts,
+  failure,
+  hasUpdate,
+  item,
+  onChat,
+  onChoice,
+  onInstall,
+  onResolution,
+  onRollback,
+  onToggle,
+  onUpdate,
+  opening,
+  page,
+  queue,
+  resolutions,
+  resolved,
+  unavailable
+}: CatalogItemProps) {
+  const installBlocked =
+    !canInstall(page, item, choice) ||
+    item.updateAvailable === true ||
+    (item.installedVersion !== undefined && item.installedVersion > item.version)
+  return (
+    <article
+      aria-label={item.name + ' v' + item.version}
+      className="min-w-0 space-y-2 p-4 text-sm [overflow-wrap:anywhere]"
+    >
+      <CatalogItemHeader
+        busy={busy}
+        checked={checked}
+        conflicts={conflicts}
+        failure={failure}
+        hasUpdate={hasUpdate}
+        installBlocked={installBlocked}
+        item={item}
+        onChat={onChat}
+        onInstall={onInstall}
+        onRollback={onRollback}
+        onToggle={onToggle}
+        onUpdate={onUpdate}
+        opening={opening}
+        page={page}
+        queue={queue}
+        resolved={resolved}
+      />
+      <ReleaseDetails busy={busy} choice={choice} item={item} onChoice={onChoice} page={page} />
+      {hasUpdate && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <IconDownload size={14} />
+          当前已安装 v{item.installedVersion}，可更新到 v{item.version}
+        </p>
+      )}
+      {!!conflicts.length && hasUpdate && (
+        <ConflictList
+          conflicts={conflicts}
+          disabled={busy}
+          onResolution={onResolution}
+          resolutions={resolutions}
+        />
+      )}
+      <CatalogItemFeedback failure={failure} item={item} queue={queue} unavailable={unavailable} />
+    </article>
+  )
+}
+
+interface CatalogItemHeaderProps {
+  item: SaaSReleasePreview
+  page: SaaSCatalogResponse
+  busy: boolean
+  checked: boolean
+  conflicts: SaaSUpdateConflict[]
+  failure?: string
+  hasUpdate: boolean
+  installBlocked: boolean
+  opening?: string
+  queue: string[]
+  resolved: boolean
+  onChat: (profile: string) => Promise<void>
+  onInstall: () => void
+  onRollback: () => void
+  onToggle: () => void
+  onUpdate: () => void
+}
+
+function CatalogItemHeader({
+  busy,
+  checked,
+  conflicts,
+  failure,
+  hasUpdate,
+  installBlocked,
+  item,
+  onChat,
+  onInstall,
+  onRollback,
+  onToggle,
+  onUpdate,
+  opening,
+  page,
+  queue,
+  resolved
+}: CatalogItemHeaderProps) {
+  const title = item.name + ' v' + item.version
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="mr-auto flex min-w-0 items-center gap-2 font-medium">
+        {item.profile ? (
+          <IconCheck className="shrink-0 text-emerald-600 dark:text-emerald-400" size={17} />
+        ) : (
+          <input
+            aria-label={'选择 ' + title}
+            checked={checked}
+            className="size-4 shrink-0 accent-primary"
+            disabled={busy || installBlocked}
+            onChange={onToggle}
+            type="checkbox"
+          />
+        )}
+        <span>{item.name}</span>
+        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+          v{item.version}
+        </span>
+      </label>
+      <CatalogItemActions
+        busy={busy}
+        conflicts={conflicts}
+        failure={failure}
+        hasUpdate={hasUpdate}
+        installBlocked={installBlocked}
+        item={item}
+        onChat={onChat}
+        onInstall={onInstall}
+        onRollback={onRollback}
+        onUpdate={onUpdate}
+        opening={opening}
+        page={page}
+        queue={queue}
+        resolved={resolved}
+      />
+    </div>
+  )
+}
+
+interface CatalogItemActionsProps {
+  item: SaaSReleasePreview
+  page: SaaSCatalogResponse
+  busy: boolean
+  conflicts: SaaSUpdateConflict[]
+  failure?: string
+  hasUpdate: boolean
+  installBlocked: boolean
+  opening?: string
+  queue: string[]
+  resolved: boolean
+  onChat: (profile: string) => Promise<void>
+  onInstall: () => void
+  onRollback: () => void
+  onUpdate: () => void
+}
+
+function CatalogItemActions({
+  busy,
+  conflicts,
+  failure,
+  hasUpdate,
+  installBlocked,
+  item,
+  onChat,
+  onInstall,
+  onRollback,
+  onUpdate,
+  opening,
+  page,
+  queue,
+  resolved
+}: CatalogItemActionsProps) {
+  if (item.profile) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          disabled={busy || !page.models.length}
+          onClick={() => void onChat(item.profile!)}
+          size="sm"
+          variant="outline"
+        >
+          {opening === item.profile ? '正在连接…' : '新建会话'}
+          <IconArrowUpRight size={14} />
+        </Button>
+        {item.previousVersion !== undefined && item.previousReleaseId && (
+          <Button
+            aria-label={'回退到 v' + item.previousVersion}
+            disabled={busy}
+            onClick={onRollback}
+            size="sm"
+            variant="ghost"
+          >
+            <IconRotate2 size={14} />
+            回退到 v{item.previousVersion}
+          </Button>
+        )}
+      </div>
+    )
+  }
+  if (hasUpdate) {
+    return (
+      <Button disabled={busy || !page.models.length || !resolved} onClick={onUpdate} size="sm" variant="outline">
+        {conflicts.length ? '确认更新' : '更新'}
+      </Button>
+    )
+  }
+  if (item.installedVersion !== undefined && item.installedVersion > item.version) {
+    return <span className="text-xs text-muted-foreground">已使用 v{item.installedVersion}</span>
+  }
+  return (
+    <Button disabled={busy || installBlocked} onClick={onInstall} size="sm" variant="outline">
+      {installLabel(item, queue, failure)}
+    </Button>
+  )
+}
+
+function CatalogItemFeedback({
+  failure,
+  item,
+  queue,
+  unavailable
+}: {
+  item: SaaSReleasePreview
+  failure?: string
+  queue: string[]
+  unavailable?: string
+}) {
+  const waiting = queue.includes(item.id)
+  return (
+    <div aria-live="polite" className="empty:hidden">
+      {item.profile && <p className="text-xs text-emerald-600 dark:text-emerald-400">已安装</p>}
+      {item.profile && unavailable === item.profile && (
+        <p className="text-xs text-destructive" role="alert">
+          本机服务暂未接入此助手，安装已保留。请稍后再点「新建会话」。
+        </p>
+      )}
+      {failure && !waiting && (
+        <p className="text-xs text-destructive" role="alert">
+          {failure}
+        </p>
+      )}
+    </div>
   )
 }
 
