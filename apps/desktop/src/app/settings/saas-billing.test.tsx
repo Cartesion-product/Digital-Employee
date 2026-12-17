@@ -1,0 +1,169 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { createSaaSAccountStore } from '@/store/saas-account'
+
+import type { SaaSBillingOverview } from '../../../electron/saas-account-types'
+
+import { SaaSBillingSettings } from './saas-billing'
+
+const account = { id: 'user', email: 'employee@example.com', personal_workspace_id: 'personal' }
+const context = {
+  user_id: account.id,
+  personal_workspace_id: account.personal_workspace_id,
+  platform_permissions: [],
+  memberships: [
+    {
+      membership_id: 'membership',
+      tenant_id: 'tenant',
+      tenant_name: '甲企业',
+      status: 'active' as const,
+      role: 'employee' as const,
+      departments: [{ id: 'sales', name: '销售部' }],
+      permissions: ['model.invoke'],
+      billing_department_id: 'sales'
+    }
+  ]
+}
+
+function overview(balanceUnits = 1_002_500): SaaSBillingOverview {
+  return {
+    balance: {
+      account_id: 'account',
+      space: 'personal',
+      balance_units: balanceUnits,
+      available_units: 750_000,
+      reserved_units: 250_000,
+      points_per_credit: 10_000
+    },
+    entries: { items: [], next_cursor: null },
+    calls: {
+      items: [
+        {
+          id: 'call-1',
+          task_id: '12345678-1234-1234-1234-123456789012',
+          model: 'deepseek-v4.1-flash',
+          state: 'success',
+          billing_state: 'settled',
+          charged_units: 12_500,
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+          started_at: '2026-12-17T08:00:00Z',
+          duration_ms: 820,
+          first_byte_ms: 210,
+          error: null
+        }
+      ],
+      next_cursor: null
+    }
+  }
+}
+
+async function setup(billing: () => Promise<SaaSBillingOverview>) {
+  const native = {
+    enabled: true,
+    account: vi.fn(),
+    session: vi.fn(),
+    context: vi.fn(),
+    space: vi.fn().mockResolvedValue({ context, selection: { kind: 'personal' }, issue: null }),
+    selectSpace: vi.fn(),
+    leaveEnterprise: vi.fn(),
+    billing,
+    openJoin: vi.fn(),
+    openEnterprise: vi.fn(),
+    signIn: vi.fn(),
+    cancel: vi.fn(),
+    openWorkspace: vi.fn(),
+    signOut: vi.fn()
+  }
+  const controller = createSaaSAccountStore(native)
+  controller.state.set({ phase: 'signed-in', account, notice: null, workspace: 'ready' })
+  await controller.readSpace()
+  return { controller, native }
+}
+
+afterEach(cleanup)
+
+it('shows the active payer balance and groups the account holder’s calls by task', async () => {
+  const billing = vi.fn<() => Promise<SaaSBillingOverview>>().mockResolvedValue(overview())
+  const { controller, native } = await setup(billing)
+  expect(controller.spaceState.get().snapshot?.selection).toEqual({ kind: 'personal' })
+  const { container } = render(<SaaSBillingSettings controller={controller} />)
+
+  expect(await screen.findByText('100.25')).toBeTruthy()
+  expect(screen.getByText('75')).toBeTruthy()
+  expect(screen.getByText('25')).toBeTruthy()
+  expect(screen.getByText('个人空间，仅展示当前账号发起的调用。')).toBeTruthy()
+  expect(screen.getByText(/任务 12345678 · 1 次调用/)).toBeTruthy()
+  fireEvent.click(container.querySelector('details summary')!)
+  expect(await screen.findByText('deepseek-v4.1-flash')).toBeTruthy()
+  expect(screen.getByText(/820 ms/)).toBeTruthy()
+  expect(screen.getByText('1.25 积分')).toBeTruthy()
+  expect(native.billing).toHaveBeenCalledTimes(1)
+
+  await act(async () => {
+    controller.spaceState.set({
+      snapshot: {
+        context,
+        selection: { kind: 'enterprise', tenant_id: 'tenant', membership_id: 'membership', department_id: 'sales' },
+        issue: null
+      },
+      busy: false,
+      error: null
+    })
+  })
+  await waitFor(() => expect(native.billing).toHaveBeenCalledTimes(2))
+  expect(await screen.findByText('甲企业 · 企业共享池，仅展示当前账号发起的调用。')).toBeTruthy()
+})
+
+it('discards a late result from the previous payer space', async () => {
+  let resolvePersonal!: (value: SaaSBillingOverview) => void
+  const personalResult = new Promise<SaaSBillingOverview>(resolve => {
+    resolvePersonal = resolve
+  })
+  const billing = vi
+    .fn<() => Promise<SaaSBillingOverview>>()
+    .mockReturnValueOnce(personalResult)
+    .mockResolvedValueOnce(overview(230_000))
+  const { controller } = await setup(billing)
+  render(<SaaSBillingSettings controller={controller} />)
+  await waitFor(() => expect(billing).toHaveBeenCalledTimes(1))
+
+  await act(async () => {
+    controller.spaceState.set({
+      snapshot: {
+        context,
+        selection: { kind: 'enterprise', tenant_id: 'tenant', membership_id: 'membership', department_id: 'sales' },
+        issue: null
+      },
+      busy: false,
+      error: null
+    })
+  })
+  expect(await screen.findByText('甲企业 · 企业共享池，仅展示当前账号发起的调用。')).toBeTruthy()
+  expect(await screen.findByText('23')).toBeTruthy()
+
+  await act(async () => {
+    resolvePersonal(overview(990_000))
+  })
+  expect(screen.getByText('23')).toBeTruthy()
+  expect(screen.queryByText('99')).toBeNull()
+})
+
+it('offers retry after a read failure and explains empty calls and ledger', async () => {
+  const billing = vi
+    .fn<() => Promise<SaaSBillingOverview>>()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      ...overview(),
+      calls: { items: [], next_cursor: null }
+    })
+  const { controller } = await setup(billing)
+  render(<SaaSBillingSettings controller={controller} />)
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('余额暂时无法读取')
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(await screen.findByText('当前空间还没有模型调用记录。')).toBeTruthy()
+  expect(screen.getByText('暂无积分流水。')).toBeTruthy()
+  expect(billing).toHaveBeenCalledTimes(2)
+})

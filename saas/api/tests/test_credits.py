@@ -138,12 +138,14 @@ def test_balance_entries_are_isolated_and_visible_in_account_portal(
     assert personal.status_code == enterprise.status_code == 200
     assert personal.json()["balance_units"] == 145001
     assert personal.json()["available_units"] == 125001
+    assert personal.json()["reserved_units"] == 0
     assert personal.json()["space"] == "personal"
     assert (
         enterprise.json()["balance_units"]
         == enterprise.json()["available_units"]
         == 371250
     )
+    assert enterprise.json()["reserved_units"] == 0
     assert enterprise.json()["space"] == "enterprise"
     assert (
         client.get(

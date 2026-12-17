@@ -144,7 +144,7 @@ def test_operator_can_try_a_saved_model_before_publication(auth_client, organiza
 
 
 def test_bound_calls_are_audited_without_exposing_provider_secrets(auth_client, organization, provider, monkeypatch):
-    engine, _, tenant, _, sales, _, member = organization
+    engine, _, tenant, beta, sales, _, member = organization
     client = auth_client
     url, received = provider
     configure(client, engine, url)
@@ -196,6 +196,24 @@ def test_bound_calls_are_audited_without_exposing_provider_secrets(auth_client, 
         assert PROMPT in unescape(details.text) and "销售部" in details.text
         if expected == "success":
             assert ANSWER in details.text and "145" in details.text
+
+    usage = client.get(f"/api/v1/credits/calls?tenant_id={tenant}", headers=headers)
+    assert usage.status_code == 200
+    rows = usage.json()["items"]
+    assert len(rows) == 4 and {row["task_id"] for row in rows} == {task}
+    successful = [row for row in rows if row["state"] == "success"]
+    assert len(successful) == 2
+    assert all(row["usage"]["total_tokens"] == 145 for row in successful)
+    assert {row["billing_state"] for row in rows} == {"unbilled"}
+    assert all("messages" not in row and "response_body" not in row for row in rows)
+    assert client.get("/api/v1/credits/calls", headers=headers).json()["items"] == []
+    assert client.get(
+        f"/api/v1/credits/calls?tenant_id={tenant}",
+        headers=signed_in(client, "admin@example.com"),
+    ).json()["items"] == []
+    assert client.get(
+        f"/api/v1/credits/calls?tenant_id={beta}", headers=headers
+    ).status_code == 404
 
     def timeout(*_args):
         raise TimeoutError

@@ -1,7 +1,11 @@
 import { atom } from 'nanostores'
 
 import type {
-  SaaSAccount, SaaSAccountBridge, SaaSSpaceSelection, SaaSSpaceSnapshot, SaaSWorkspace
+  SaaSAccount,
+  SaaSAccountBridge,
+  SaaSSpaceSelection,
+  SaaSSpaceSnapshot,
+  SaaSWorkspace
 } from '../../electron/saas-account-types'
 
 import { createCatalogStore } from './saas-catalog'
@@ -29,9 +33,14 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   const catalog = createCatalogStore(bridge)
   spaceState.listen((current, previous) => {
     const selected = current.snapshot?.selection
-    if (current.busy || current.error || !current.snapshot || selected?.kind !== 'enterprise' ||
-        JSON.stringify(selected) !== JSON.stringify(previous?.snapshot?.selection) ||
-        current.snapshot.context.user_id !== previous?.snapshot?.context.user_id) {
+    if (
+      current.busy ||
+      current.error ||
+      !current.snapshot ||
+      selected?.kind !== 'enterprise' ||
+      JSON.stringify(selected) !== JSON.stringify(previous?.snapshot?.selection) ||
+      current.snapshot.context.user_id !== previous?.snapshot?.context.user_id
+    ) {
       catalog.reset()
     }
   })
@@ -58,8 +67,10 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
       if (revision !== spaceRevision) {
         return
       }
-      if (snapshot.context.user_id === account.id &&
-          snapshot.context.personal_workspace_id === account.personal_workspace_id) {
+      if (
+        snapshot.context.user_id === account.id &&
+        snapshot.context.personal_workspace_id === account.personal_workspace_id
+      ) {
         spaceState.set({ snapshot, busy: false, error: null })
       } else {
         spaceState.set({ snapshot: null, busy: false, error: 'offline' })
@@ -69,9 +80,7 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
         spaceState.set({
           snapshot: write ? spaceState.get().snapshot : null,
           busy: false,
-          error: write
-            ? String(error).includes('last_tenant_admin') ? 'last-admin' : 'operation-failed'
-            : 'offline'
+          error: write ? (String(error).includes('last_tenant_admin') ? 'last-admin' : 'operation-failed') : 'offline'
         })
       }
     }
@@ -113,8 +122,12 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
       changeSpace = undefined
       spaceState.set({ snapshot: null, busy: false, error: null })
     }
-    if (eligible() && (current.account?.id !== previous?.account?.id || previous?.workspace !== 'ready' ||
-        previous?.phase !== 'signed-in')) {
+    if (
+      eligible() &&
+      (current.account?.id !== previous?.account?.id ||
+        previous?.workspace !== 'ready' ||
+        previous?.phase !== 'signed-in')
+    ) {
       void readSpace()
     }
   })
@@ -213,28 +226,39 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
   }
 
   function openWorkspace(decision?: 'adopt' | 'separate' | 'guest') {
-    opening ??= (pending ?? Promise.resolve()).then(() => run(async () => {
-      try {
-        await bridge.openWorkspace(decision)
-        if (decision === 'separate') {
-          state.set({ ...state.get(), workspace: 'ready', notice: null })
-        }
-      } catch {
-        state.set({ ...state.get(), notice: 'workspace-failed' })
-      }
-    })).finally(() => {
-      opening = undefined
-    })
+    opening ??= (pending ?? Promise.resolve())
+      .then(() =>
+        run(async () => {
+          try {
+            await bridge.openWorkspace(decision)
+            if (decision === 'separate') {
+              state.set({ ...state.get(), workspace: 'ready', notice: null })
+            }
+          } catch {
+            state.set({ ...state.get(), notice: 'workspace-failed' })
+          }
+        })
+      )
+      .finally(() => {
+        opening = undefined
+      })
     return opening
   }
 
   return {
-    state, read, signIn, cancel, signOut, openWorkspace,
-    spaceState, catalog,
+    state,
+    read,
+    signIn,
+    cancel,
+    signOut,
+    openWorkspace,
+    spaceState,
+    catalog,
     readSpace,
     selectSpace: (selection: SaaSSpaceSelection) => writeSpace(() => bridge.selectSpace(selection)),
     leaveEnterprise: () => writeSpace(bridge.leaveEnterprise),
     context: () => bridge.context(),
+    billing: () => (bridge.billing ? bridge.billing() : Promise.reject(new Error('SaaS billing is unavailable'))),
     openJoin: () => bridge.openJoin(),
     openEnterprise: () => bridge.openEnterprise()
   }

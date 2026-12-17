@@ -8,8 +8,16 @@ import { app, ipcMain, safeStorage, shell } from 'electron'
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
 import type {
-  SaaSAccount, SaaSAccountContext, SaaSConnectorAction, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
-  SaaSStartedTask, SaaSTaskOwner
+  SaaSAccount,
+  SaaSAccountContext,
+  SaaSBillingOverview,
+  SaaSConnectorAction,
+  SaaSSession,
+  SaaSSessionTask,
+  SaaSSpaceSelection,
+  SaaSSpaceSnapshot,
+  SaaSStartedTask,
+  SaaSTaskOwner
 } from './saas-account-types'
 import { createReleaseCatalog } from './saas-catalog'
 import { installedConnectorPath, runConnectorAction } from './saas-connector'
@@ -23,7 +31,10 @@ interface Tokens {
 }
 
 class ResponseError extends Error {
-  constructor(readonly status: number, code?: string) {
+  constructor(
+    readonly status: number,
+    code?: string
+  ) {
     super(code || 'Hermes account service returned an error')
   }
 }
@@ -331,24 +342,39 @@ export function registerSaaSAccount(
   let restarting = false
 
   if (workspaceStorage?.bootKey && process.env.HERMES_SAAS_MODELS === '1') {
-    startModelBridge(workspaceStorage.scope, origin(), async () => {
-      const snapshot = await session()
-      const active = readTokens()
-      if (!active || !snapshot.account || snapshot.offline || snapshot.workspace !== 'ready' ||
-          signingOut || restarting || snapshot.account.id !== active.account?.id) {
-        throw new Error('Workspace unavailable')
+    startModelBridge(
+      workspaceStorage.scope,
+      origin(),
+      async () => {
+        const snapshot = await session()
+        const active = readTokens()
+        if (
+          !active ||
+          !snapshot.account ||
+          snapshot.offline ||
+          snapshot.workspace !== 'ready' ||
+          signingOut ||
+          restarting ||
+          snapshot.account.id !== active.account?.id
+        ) {
+          throw new Error('Workspace unavailable')
+        }
+        return bearer(active.tokens).Authorization
+      },
+      () => {
+        const selection = createSaaSSpaceStorage(workspaceStorage.scope).read()
+        return selection.kind === 'enterprise' ? selection.tenant_id : undefined
+      },
+      async path => {
+        const api = await releaseAccess()
+        const route = installedConnectorPath(api.scope, path)
+        if (!route) {
+          throw new Error('release_scope_changed')
+        }
+        api.guard()
+        return { route, authorization: api.authorization }
       }
-      return bearer(active.tokens).Authorization
-    }, () => {
-      const selection = createSaaSSpaceStorage(workspaceStorage.scope).read()
-      return selection.kind === 'enterprise' ? selection.tenant_id : undefined
-    }, async path => {
-      const api = await releaseAccess()
-      const route = installedConnectorPath(api.scope, path)
-      if (!route) {throw new Error('release_scope_changed')}
-      api.guard()
-      return { route, authorization: api.authorization }
-    })
+    )
   }
 
   function restartWorkspace() {
@@ -364,8 +390,13 @@ export function registerSaaSAccount(
       throw new Error('Sign in and open your workspace to view enterprise access')
     }
     const result = await request<SaaSAccountContext>('/api/v1/context', { headers: bearer(saved.tokens) })
-    if (pending || signingOut || restarting || result.user_id !== snapshot.account.id ||
-        result.personal_workspace_id !== snapshot.account.personal_workspace_id) {
+    if (
+      pending ||
+      signingOut ||
+      restarting ||
+      result.user_id !== snapshot.account.id ||
+      result.personal_workspace_id !== snapshot.account.personal_workspace_id
+    ) {
       throw new Error('The account changed while loading enterprise access')
     }
     return result
@@ -392,9 +423,14 @@ export function registerSaaSAccount(
   }
 
   function enterpriseProfilePrefix(userId: string, space: Extract<SaaSSpaceSelection, { kind: 'enterprise' }>) {
-    return 'saas-tenant-' + createHash('sha256')
-      .update(JSON.stringify([userId, space.tenant_id, space.membership_id]))
-      .digest('hex').slice(0, 20) + '-'
+    return (
+      'saas-tenant-' +
+      createHash('sha256')
+        .update(JSON.stringify([userId, space.tenant_id, space.membership_id]))
+        .digest('hex')
+        .slice(0, 20) +
+      '-'
+    )
   }
 
   function profileScope(snapshot: SaaSSpaceSnapshot): SaaSSpaceSnapshot {
@@ -409,21 +445,43 @@ export function registerSaaSAccount(
     const snapshot = await spaceController().read()
     const { selection, context } = snapshot
     const saved = readTokens()
-    if (!workspaceStorage?.bootKey || selection.kind !== 'enterprise' || snapshot.issue || !saved ||
-        saved.account?.id !== context.user_id || !context.memberships.some(member =>
-          member.membership_id === selection.membership_id && member.tenant_id === selection.tenant_id &&
-          member.status === 'active' && member.permissions.includes('catalog.read'))) {
+    if (
+      !workspaceStorage?.bootKey ||
+      selection.kind !== 'enterprise' ||
+      snapshot.issue ||
+      !saved ||
+      saved.account?.id !== context.user_id ||
+      !context.memberships.some(
+        member =>
+          member.membership_id === selection.membership_id &&
+          member.tenant_id === selection.tenant_id &&
+          member.status === 'active' &&
+          member.permissions.includes('catalog.read')
+      )
+    ) {
       throw new Error('release_scope_changed')
     }
     function guard() {
-      if (generation !== spaceGeneration || pending || signingOut || restarting || !workspaceAccess ||
-          readTokens()?.account?.id !== context.user_id) {throw new Error('release_scope_changed')}
+      if (
+        generation !== spaceGeneration ||
+        pending ||
+        signingOut ||
+        restarting ||
+        !workspaceAccess ||
+        readTokens()?.account?.id !== context.user_id
+      ) {
+        throw new Error('release_scope_changed')
+      }
     }
     guard()
     const headers = bearer(saved.tokens)
     return {
-      scope: { ...selection, user_id: context.user_id, prefix: enterpriseProfilePrefix(context.user_id, selection),
-        hermesHome: workspaceStorage.hermesHome },
+      scope: {
+        ...selection,
+        user_id: context.user_id,
+        prefix: enterpriseProfilePrefix(context.user_id, selection),
+        hermesHome: workspaceStorage.hermesHome
+      },
       guard,
       authorization: headers.Authorization,
       get: <T>(route: string) => request<T>(route, { headers }),
@@ -432,21 +490,88 @@ export function registerSaaSAccount(
   }
   const releases = createReleaseCatalog(releaseAccess, app.getVersion())
 
+  async function billing(): Promise<SaaSBillingOverview> {
+    const initial = await session()
+    const saved = readTokens()
+    if (
+      !workspaceStorage?.bootKey ||
+      !initial.account ||
+      initial.offline ||
+      initial.workspace !== 'ready' ||
+      !saved ||
+      saved.account?.id !== initial.account.id ||
+      pending ||
+      signingOut ||
+      restarting
+    ) {
+      throw new Error('saas_account_unavailable')
+    }
+    const generation = spaceGeneration
+    const snapshot = await spaceController().read()
+    if (
+      snapshot.context.user_id !== initial.account.id ||
+      snapshot.context.personal_workspace_id !== initial.account.personal_workspace_id ||
+      snapshot.issue ||
+      generation !== spaceGeneration
+    ) {
+      throw new Error('saas_account_unavailable')
+    }
+    const tenant = snapshot.selection.kind === 'enterprise' ? snapshot.selection.tenant_id : undefined
+    const suffix = tenant ? '?tenant_id=' + encodeURIComponent(tenant) : ''
+    const headers = bearer(saved.tokens)
+    const [balance, entries, calls] = await Promise.all([
+      request<SaaSBillingOverview['balance']>('/api/v1/credits/balance' + suffix, { headers }),
+      request<SaaSBillingOverview['entries']>('/api/v1/credits/entries' + suffix + (suffix ? '&' : '?') + 'limit=10', {
+        headers
+      }),
+      request<SaaSBillingOverview['calls']>('/api/v1/credits/calls' + suffix + (suffix ? '&' : '?') + 'limit=50', {
+        headers
+      })
+    ])
+    const current = await session()
+    if (
+      generation !== spaceGeneration ||
+      current.account?.id !== initial.account.id ||
+      current.workspace !== 'ready' ||
+      pending ||
+      signingOut ||
+      restarting
+    ) {
+      throw new Error('saas_account_unavailable')
+    }
+    return { balance, entries, calls }
+  }
+
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
   async function startTask(value?: unknown): Promise<SaaSStartedTask> {
-    if (!value || typeof value !== 'object' || !('request_id' in value) ||
-        !('user_id' in value) || !('space' in value) || !('profile' in value) ||
-        typeof value.request_id !== 'string' || !taskIdPattern.test(value.request_id) ||
-        typeof value.profile !== 'string' || value.profile.length > 128) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('request_id' in value) ||
+      !('user_id' in value) ||
+      !('space' in value) ||
+      !('profile' in value) ||
+      typeof value.request_id !== 'string' ||
+      !taskIdPattern.test(value.request_id) ||
+      typeof value.profile !== 'string' ||
+      value.profile.length > 128
+    ) {
       throw new Error('Invalid workspace task')
     }
 
     const space = selectionFrom(value.space)
     const current = await session()
     const saved = readTokens()
-    if (signingOut || restarting || !saved || !current.account ||
-        current.offline || current.workspace !== 'ready' || current.account.id !== value.user_id) {
+    if (
+      signingOut ||
+      restarting ||
+      !saved ||
+      !current.account ||
+      current.offline ||
+      current.workspace !== 'ready' ||
+      current.account.id !== value.user_id
+    ) {
       throw new Error('saas_account_unavailable')
     }
 
@@ -455,16 +580,21 @@ export function registerSaaSAccount(
       headers: { ...bearer(saved.tokens), 'Content-Type': 'application/json' },
       body: JSON.stringify({ request_id: value.request_id, space })
     })
-    if (signingOut || restarting || owner.user_id !== current.account.id ||
-        JSON.stringify(selectionFrom(owner.space)) !== JSON.stringify(space) ||
-        owner.payer_id !== (space.kind === 'personal' ? current.account.personal_workspace_id : space.tenant_id)) {
+    if (
+      signingOut ||
+      restarting ||
+      owner.user_id !== current.account.id ||
+      JSON.stringify(selectionFrom(owner.space)) !== JSON.stringify(space) ||
+      owner.payer_id !== (space.kind === 'personal' ? current.account.personal_workspace_id : space.tenant_id)
+    ) {
       throw new Error('The workspace changed while preparing the task')
     }
     if (space.kind === 'personal') {
       return { owner, profile: value.profile }
     }
     const prefix = enterpriseProfilePrefix(owner.user_id, space)
-    const sameProfileScope = value.profile.startsWith(prefix) && /^[a-f0-9]{20}$/.test(value.profile.slice(prefix.length))
+    const sameProfileScope =
+      value.profile.startsWith(prefix) && /^[a-f0-9]{20}$/.test(value.profile.slice(prefix.length))
     const logicalProfile = value.profile.startsWith('saas-tenant-') ? 'default' : value.profile
     const profile = sameProfileScope
       ? value.profile
@@ -475,11 +605,21 @@ export function registerSaaSAccount(
   function bindTask(value?: unknown) {
     assertSaaSWorkspaceAccess()
     const record = value as Partial<SaaSSessionTask> | undefined
-    if (!workspaceStorage || !workspaceStorage.bootKey || signingOut || restarting || !record ||
-        typeof record.taskId !== 'string' || !taskIdPattern.test(record.taskId) ||
-        typeof record.sessionId !== 'string' || !record.sessionId || record.sessionId.length > 256 ||
-        typeof record.profile !== 'string' || record.profile.length > 128 ||
-        (record.connectionId !== null && (typeof record.connectionId !== 'string' || record.connectionId.length > 256))) {
+    if (
+      !workspaceStorage ||
+      !workspaceStorage.bootKey ||
+      signingOut ||
+      restarting ||
+      !record ||
+      typeof record.taskId !== 'string' ||
+      !taskIdPattern.test(record.taskId) ||
+      typeof record.sessionId !== 'string' ||
+      !record.sessionId ||
+      record.sessionId.length > 256 ||
+      typeof record.profile !== 'string' ||
+      record.profile.length > 128 ||
+      (record.connectionId !== null && (typeof record.connectionId !== 'string' || record.connectionId.length > 256))
+    ) {
       throw new Error('Invalid session task binding')
     }
     const key = taskKey(record.connectionId, record.profile, record.sessionId)
@@ -499,9 +639,15 @@ export function registerSaaSAccount(
       return
     }
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-    writeSecretFileAtomic(file, JSON.stringify({
-      connectionId: record.connectionId, profile: record.profile, sessionId: record.sessionId, taskId: record.taskId
-    }))
+    writeSecretFileAtomic(
+      file,
+      JSON.stringify({
+        connectionId: record.connectionId,
+        profile: record.profile,
+        sessionId: record.sessionId,
+        taskId: record.taskId
+      })
+    )
   }
 
   async function openWorkspace(decision?: unknown) {
@@ -556,6 +702,7 @@ export function registerSaaSAccount(
       return spaceController().leaveEnterprise().then(profileScope)
     },
     catalog: releases.catalog,
+    billing,
     installRelease: releases.install,
     updateRelease: releases.update,
     rollbackRelease: releases.rollback,
@@ -566,7 +713,9 @@ export function registerSaaSAccount(
         api.scope,
         input,
         api.authorization,
-        async route => { await shell.openExternal(new URL(route, origin()).toString()) },
+        async route => {
+          await shell.openExternal(new URL(route, origin()).toString())
+        },
         async (route, headers) => request(route, { method: 'POST', headers })
       )
       api.guard()

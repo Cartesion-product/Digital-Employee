@@ -11,6 +11,7 @@ import { saasAccountController } from '@/store/saas-account'
 import flight from '../../../../../saas/api/saas_api/auth/flight.svg?no-inline'
 import plume from '../../../../../saas/api/saas_api/auth/flight.webp'
 
+import { SaaSBillingSettings } from './saas-billing'
 import { SaaSSpaceSettings } from './saas-space-settings'
 
 const notices = {
@@ -54,7 +55,7 @@ function AccountControls({ controller, startup = false }: { controller: Controll
           {notices[notice]}
         </p>
       )}
-      <div className={startup ? "grid gap-3 pt-4" : "flex flex-wrap gap-2"}>
+      <div className={startup ? 'grid gap-3 pt-4' : 'flex flex-wrap gap-2'}>
         {phase === 'waiting' && (
           <Button onClick={() => void controller.cancel()} variant="outline">
             取消授权
@@ -66,7 +67,11 @@ function AccountControls({ controller, startup = false }: { controller: Controll
             {startup && <ArrowUpRight aria-hidden />}
           </Button>
         )}
-        {!busy && account && <Button onClick={() => void controller.signOut()} size="sm" variant="outline">退出数字员工账号</Button>}
+        {!busy && account && (
+          <Button onClick={() => void controller.signOut()} size="sm" variant="outline">
+            退出数字员工账号
+          </Button>
+        )}
         {phase === 'unavailable' && (
           <>
             <Button onClick={() => void controller.read(true)} variant="outline">
@@ -94,7 +99,10 @@ function AccountSettings({ controller, onClose }: { controller: Controller; onCl
     <>
       <AccountControls controller={controller} />
       {phase === 'signed-in' && account && workspace === 'ready' && (
-        <SaaSSpaceSettings controller={controller} key={account.id} onClose={onClose} />
+        <>
+          <SaaSSpaceSettings controller={controller} key={account.id} onClose={onClose} />
+          <SaaSBillingSettings controller={controller} />
+        </>
       )}
     </>
   )
@@ -143,14 +151,20 @@ function Startup({ controller, children }: { controller: Controller; children: R
           <img alt="" src={flight} />
         </div>
       </div>
-      <div aria-hidden className="edition">DIGITAL WORKSPACE</div>
+      <div aria-hidden className="edition">
+        DIGITAL WORKSPACE
+      </div>
       <div className="access space-y-6">
         <AccountControls controller={controller} startup />
-        {account && workspace === 'restart-required' && (
-          notice === 'workspace-failed'
-            ? <Button onClick={() => void controller.openWorkspace()}>重试打开工作区</Button>
-            : <p className="text-sm text-muted-foreground" role="status">正在打开工作区…</p>
-        )}
+        {account &&
+          workspace === 'restart-required' &&
+          (notice === 'workspace-failed' ? (
+            <Button onClick={() => void controller.openWorkspace()}>重试打开工作区</Button>
+          ) : (
+            <p className="text-sm text-muted-foreground" role="status">
+              正在打开工作区…
+            </p>
+          ))}
         {account && workspace === 'legacy-available' && (
           <section className="space-y-3">
             <h2 className="font-semibold">关联本机已有 Profile</h2>

@@ -1,0 +1,254 @@
+import { useStore } from '@nanostores/react'
+import { useEffect, useMemo, useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import type { saasAccountController } from '@/store/saas-account'
+
+import type { SaaSBillingOverview, SaaSModelCallUsage } from '../../../electron/saas-account-types'
+
+type Controller = NonNullable<ReturnType<typeof saasAccountController>>
+type LoadState = { loading: boolean; error: boolean; data: SaaSBillingOverview | null }
+
+function points(units: number, scale: number) {
+  if (!Number.isSafeInteger(units) || !Number.isSafeInteger(scale) || scale <= 0) {
+    return '暂不可用'
+  }
+  return (units / scale).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
+}
+
+function time(value: string) {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.valueOf()) ? '时间未知' : parsed.toLocaleString('zh-CN', { hour12: false })
+}
+
+function callState(call: SaaSModelCallUsage) {
+  if (call.billing_state === 'unknown' || call.billing_state === 'reserved') {
+    return '待核对'
+  }
+  if (call.billing_state === 'settled') {
+    return '已结算'
+  }
+  if (call.billing_state === 'free') {
+    return '免费'
+  }
+  if (call.billing_state === 'not_sent') {
+    return '未发送'
+  }
+  if (call.billing_state === 'denied') {
+    return '预算拒绝'
+  }
+  if (call.billing_state === 'test') {
+    return '测试调用'
+  }
+  if (call.billing_state === 'unbilled') {
+    return '未计费'
+  }
+  if (call.state === 'success') {
+    return '已完成'
+  }
+  if (call.state === 'denied') {
+    return '预算拒绝'
+  }
+  if (call.state === 'interrupted') {
+    return '已中断'
+  }
+  if (call.state === 'running') {
+    return '处理中'
+  }
+  return '调用失败'
+}
+
+function callsByTask(calls: SaaSModelCallUsage[]) {
+  const tasks = new Map<string, SaaSModelCallUsage[]>()
+  for (const call of calls) {
+    const list = tasks.get(call.task_id) ?? []
+    list.push(call)
+    tasks.set(call.task_id, list)
+  }
+  return [...tasks.entries()]
+}
+
+export function SaaSBillingSettings({ controller }: { controller: Controller }) {
+  const { phase } = useStore(controller.state)
+  const { snapshot } = useStore(controller.spaceState)
+  const scopeKey = snapshot ? JSON.stringify([snapshot.context.user_id, snapshot.selection]) : ''
+  const [reloadKey, setReloadKey] = useState(0)
+  const [state, setState] = useState<LoadState>({ loading: false, error: false, data: null })
+
+  useEffect(() => {
+    if (phase !== 'signed-in' || !snapshot || snapshot.issue) {
+      setState({ loading: false, error: false, data: null })
+      return
+    }
+    let active = true
+    setState({ loading: true, error: false, data: null })
+    void controller.billing().then(
+      data => {
+        if (active) {
+          setState({ loading: false, error: false, data })
+        }
+      },
+      () => {
+        if (active) {
+          setState({ loading: false, error: true, data: null })
+        }
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [controller, phase, scopeKey, reloadKey, snapshot])
+
+  const groups = useMemo(() => callsByTask(state.data?.calls.items ?? []), [state.data])
+  if (phase !== 'signed-in') {
+    return null
+  }
+
+  const selection = snapshot?.selection
+  const membership =
+    selection?.kind === 'enterprise'
+      ? snapshot?.context.memberships.find(item => item.membership_id === selection.membership_id)
+      : undefined
+  const scale = state.data?.balance.points_per_credit ?? 10_000
+  const balance = state.data?.balance
+
+  return (
+    <section aria-label="积分与模型用量" className="mt-6 space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">积分与模型用量</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {membership ? `${membership.tenant_name} · 企业共享池` : '个人空间'}，仅展示当前账号发起的调用。
+          </p>
+        </div>
+        <Button
+          disabled={state.loading || !snapshot}
+          onClick={() => setReloadKey(value => value + 1)}
+          size="sm"
+          variant="outline"
+        >
+          {state.loading ? '正在更新…' : '刷新用量'}
+        </Button>
+      </div>
+
+      {snapshot?.issue && (
+        <p className="text-sm text-muted-foreground" role="status">
+          空间状态已变化，请刷新工作空间后查看账单。
+        </p>
+      )}
+      {!snapshot && (
+        <p className="text-sm text-muted-foreground" role="status">
+          正在读取工作空间余额…
+        </p>
+      )}
+      {state.error && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          <span>余额暂时无法读取，请检查账号连接后重试。</span>
+          <Button onClick={() => setReloadKey(value => value + 1)} size="inline" variant="textStrong">
+            重试
+          </Button>
+        </div>
+      )}
+      {state.loading && snapshot && (
+        <p className="text-sm text-muted-foreground" role="status">
+          正在读取积分和近期模型调用…
+        </p>
+      )}
+
+      {balance && (
+        <div className="grid gap-2 sm:grid-cols-3">
+          {[
+            ['账户余额', balance.balance_units],
+            ['当前可用', balance.available_units],
+            ['在途预占', balance.reserved_units]
+          ].map(([label, value]) => (
+            <div className="rounded-md border bg-card px-3 py-2.5" key={label}>
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{points(value as number, scale)}</p>
+              <p className="text-[0.68rem] text-muted-foreground">积分</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {state.data && (
+        <>
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold tracking-wide text-muted-foreground">按任务汇总 · 最近 50 次调用</h4>
+            {groups.length === 0 ? (
+              <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">当前空间还没有模型调用记录。</p>
+            ) : (
+              groups.map(([task, calls]) => {
+                const tokens = calls.reduce((total, call) => total + (call.usage.total_tokens ?? 0), 0)
+                const charged = calls.reduce((total, call) => total + (call.charged_units ?? 0), 0)
+                const pending = calls.some(
+                  call => call.billing_state === 'unknown' || call.billing_state === 'reserved'
+                )
+                return (
+                  <details className="rounded-md border bg-card" key={task}>
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2.5">
+                      <span className="text-sm font-medium">
+                        任务 {task.slice(0, 8)} · {calls.length} 次调用
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {tokens.toLocaleString('zh-CN')} Token · {points(charged, scale)} 积分
+                        {pending ? ' · 有待核对用量' : ''}
+                      </span>
+                    </summary>
+                    <div className="divide-y border-t px-3">
+                      {calls.map(call => (
+                        <div className="grid gap-1 py-2 text-xs sm:grid-cols-[minmax(0,1fr)_auto]" key={call.id}>
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">
+                              {call.model}{' '}
+                              <span className="font-normal text-muted-foreground">· {callState(call)}</span>
+                            </p>
+                            <p className="mt-0.5 text-muted-foreground">
+                              {time(call.started_at)} · 输入 {call.usage.prompt_tokens?.toLocaleString('zh-CN') ?? '—'}{' '}
+                              / 输出 {call.usage.completion_tokens?.toLocaleString('zh-CN') ?? '—'} Token
+                              {call.duration_ms === null ? '' : ` · ${call.duration_ms.toLocaleString('zh-CN')} ms`}
+                            </p>
+                            {call.error && <p className="mt-0.5 text-destructive">{call.error}</p>}
+                          </div>
+                          <span className="tabular-nums text-muted-foreground">
+                            {call.charged_units === null ? '—' : `${points(call.charged_units, scale)} 积分`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )
+              })
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold tracking-wide text-muted-foreground">账户流水 · 最近 10 笔</h4>
+            {state.data.entries.items.length === 0 ? (
+              <p className="rounded-md border px-3 py-3 text-sm text-muted-foreground">暂无积分流水。</p>
+            ) : (
+              <div className="divide-y rounded-md border bg-card px-3">
+                {state.data.entries.items.map(entry => (
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs" key={entry.id}>
+                    <div>
+                      <p className="font-medium">
+                        {{ grant: '积分入账', reversal: '积分冲正', spend: '模型消费' }[entry.entry_type]}
+                      </p>
+                      <p className="mt-0.5 text-muted-foreground">
+                        {time(entry.created_at)} · {entry.source_type}
+                      </p>
+                    </div>
+                    <span className="tabular-nums">
+                      {entry.amount_units < 0 ? '−' : '+'}
+                      {points(Math.abs(entry.amount_units), scale)} 积分
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}

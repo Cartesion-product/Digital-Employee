@@ -18,6 +18,7 @@ from .credits_models import CreditAccount, CreditLedgerEntry, CreditLot
 from .errors import ApiError
 from .organizations.context import read_context
 from .quota_models import CreditReservation, CreditReservationLot
+from .task_models import TaskOwner
 
 POINT_SCALE = 10_000
 MAX_UNITS = 2**63 - 1
@@ -44,6 +45,7 @@ class CreditBalance(BaseModel):
     space: Literal["personal", "enterprise"]
     balance_units: int
     available_units: int
+    reserved_units: int
     points_per_credit: int = POINT_SCALE
 
 
@@ -59,6 +61,33 @@ class CreditEntryView(BaseModel):
 
 class CreditEntryPage(BaseModel):
     items: list[CreditEntryView]
+    next_cursor: UUID | None
+
+
+class ModelUsage(BaseModel):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    cached_tokens: int | None = None
+    reasoning_tokens: int | None = None
+
+
+class ModelCallUsageView(BaseModel):
+    id: UUID
+    task_id: UUID
+    model: str
+    state: str
+    billing_state: str
+    charged_units: int | None
+    usage: ModelUsage
+    started_at: datetime
+    duration_ms: int | None
+    first_byte_ms: int | None
+    error: str | None
+
+
+class ModelCallUsagePage(BaseModel):
+    items: list[ModelCallUsageView]
     next_cursor: UUID | None
 
 
@@ -114,6 +143,7 @@ def balance(
         space=space,
         balance_units=account.balance_units,
         available_units=available,
+        reserved_units=max(0, reserved),
     )
 
 
@@ -152,6 +182,65 @@ def entries(
         ],
         next_cursor=rows[limit - 1].id if len(rows) > limit else None,
     )
+
+
+def model_call_usage(
+    db: Session,
+    actor: Account,
+    tenant_id: UUID | None,
+    cursor: UUID | None,
+    limit: int,
+) -> ModelCallUsagePage:
+    """Return the signed-in user's own call summaries for one authorized payer space."""
+    # Import at request time because the model-call recorder imports billing, which
+    # imports this module's POINT_SCALE constant.
+    from .model_calls import ModelCall
+
+    _resolve_account(db, actor, tenant_id)
+    query = (
+        select(ModelCall)
+        .join(TaskOwner, TaskOwner.id == ModelCall.task_id)
+        .where(TaskOwner.user_id == actor.id)
+    )
+    if tenant_id is None:
+        query = query.where(TaskOwner.personal_workspace_id == actor.personal_workspace_id)
+    else:
+        query = query.where(TaskOwner.tenant_id == tenant_id)
+    if cursor:
+        marker = db.scalar(
+            query.where(ModelCall.id == cursor)
+        )
+        if marker is None:
+            return ModelCallUsagePage(items=[], next_cursor=None)
+        query = query.where(
+            (ModelCall.started_at < marker.started_at)
+            | ((ModelCall.started_at == marker.started_at) & (ModelCall.id < marker.id))
+        )
+    rows = list(
+        db.scalars(query.order_by(ModelCall.started_at.desc(), ModelCall.id.desc()).limit(limit + 1))
+    )
+    items = []
+    for row in rows[:limit]:
+        raw = row.usage or {}
+        counts = {}
+        for field in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "reasoning_tokens"):
+            value = raw.get(field)
+            if type(value) is int and value >= 0:
+                counts[field] = value
+        items.append(ModelCallUsageView(
+            id=row.id,
+            task_id=row.task_id,
+            model=row.code,
+            state=row.state,
+            billing_state=row.billing_state,
+            charged_units=row.charged_units,
+            usage=ModelUsage(**counts),
+            started_at=row.started_at,
+            duration_ms=row.duration_ms,
+            first_byte_ms=row.first_byte_ms,
+            error=row.error,
+        ))
+    return ModelCallUsagePage(items=items, next_cursor=rows[limit - 1].id if len(rows) > limit else None)
 
 
 def grant_credits(
@@ -327,5 +416,15 @@ def credit_routes(auth: AuthService) -> APIRouter:
     ):
         with auth.sessions() as db:
             return entries(db, actor, tenant_id, cursor, limit)
+
+    @router.get("/calls", response_model=ModelCallUsagePage)
+    def get_calls(
+        actor: Identity,
+        tenant_id: TenantId = None,
+        cursor: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ):
+        with auth.sessions() as db:
+            return model_call_usage(db, actor, tenant_id, cursor, limit)
 
     return router

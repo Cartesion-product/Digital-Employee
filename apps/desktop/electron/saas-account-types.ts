@@ -70,6 +70,51 @@ export interface SaaSSessionTask {
   taskId: string
 }
 
+export interface SaaSCreditBalance {
+  account_id: string
+  space: 'personal' | 'enterprise'
+  balance_units: number
+  available_units: number
+  reserved_units: number
+  points_per_credit: number
+}
+
+export interface SaaSCreditEntry {
+  id: string
+  entry_type: 'grant' | 'reversal' | 'spend'
+  amount_units: number
+  source_type: string
+  source_key: string
+  reverses_entry_id: string | null
+  created_at: string
+}
+
+export interface SaaSModelCallUsage {
+  id: string
+  task_id: string
+  model: string
+  state: 'running' | 'success' | 'failed' | 'interrupted' | 'denied'
+  billing_state: 'reserved' | 'unknown' | 'settled' | 'not_sent' | 'free' | 'test' | 'unbilled' | string
+  charged_units: number | null
+  usage: {
+    prompt_tokens?: number
+    completion_tokens?: number
+    total_tokens?: number
+    cached_tokens?: number
+    reasoning_tokens?: number
+  }
+  started_at: string
+  duration_ms: number | null
+  first_byte_ms: number | null
+  error: string | null
+}
+
+export interface SaaSBillingOverview {
+  balance: SaaSCreditBalance
+  entries: { items: SaaSCreditEntry[]; next_cursor: string | null }
+  calls: { items: SaaSModelCallUsage[]; next_cursor: string | null }
+}
+
 export interface SaaSCatalogItem {
   id: string
   template_id: string
@@ -166,6 +211,7 @@ export interface SaaSAccountBridge {
   connectorAction?: (input: SaaSConnectorAction) => Promise<void>
   startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
   bindTask?: (input: SaaSSessionTask) => Promise<void>
+  billing?: () => Promise<SaaSBillingOverview>
   openJoin: () => Promise<void>
   openEnterprise: () => Promise<void>
   signIn: () => Promise<SaaSAccount>

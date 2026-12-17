@@ -124,11 +124,11 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 ## 5. 计费、模型与支付 · M14 至 M21
 
-**2026-12-15 临时开发接入**　最初 `saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口，已由下文的多服务商配置替代。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。最初通过认证的 `GET /api/v1/models` 读取上游目录与服务端许可清单的交集，现已改用平台目录，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。M14 已建立积分账户与流水，M15 已完成企业额度和独立预占、结算基础。当前推理入口尚未调用预占函数，由 M16 接入预算控制和实际计费。
+**2026-12-15 临时开发接入**　最初 `saas/api/saas_api/inference.py` 只接受阿里云 MaaS 的 HTTPS 兼容入口，已由下文的多服务商配置替代。密钥与地址通过未入库的 `saas/api/.env.local` 加载，见 `.env.example`。最初通过认证的 `GET /api/v1/models` 读取上游目录与服务端许可清单的交集，现已改用平台目录，默认 `deepseek-v4.1-flash`，另提供 `qwen-plus`、`qwen-flash`。每次 `POST /api/v1/tasks/{task_id}/chat/completions` 重新验证账号和任务所属空间，支持流式返回。上游凭据、地址和原始错误不回传。M14 建立积分账户与流水，M15 增加企业额度，M16 已把预占和实际计费接入推理。M17 的 `/api/v1/credits/calls` 为桌面提供当前账号的非原文调用摘要。
 
 | 业务 | 数据关系与唯一性 | 建议入口 |
 | --- | --- | --- |
-| 账户 | `credit_accounts` 归个人空间或企业，两种归属互斥且各自唯一。`credit_lots` 保存来源、批次和有效期，`ledger_entries` 保存追加式流水 | `GET /credits/balance`、`GET /credits/entries`，按已校验空间读取 |
+| 账户 | `credit_accounts` 归个人空间或企业，两种归属互斥且各自唯一。`credit_lots` 保存来源、批次和有效期，`ledger_entries` 保存追加式流水 | `GET /api/v1/credits/balance`、`/entries` 与 `/calls`，按已校验付款空间读取 |
 | 配额与预占 | `quota_policies` 按企业、部门或员工、周期配置。`quota_usage` 和 `reservations` 记录在途和已结算数量 | `GET/PUT T/limits`、`GET T/usage`。预占和结算为服务端内部动作 |
 | 模型 | 已使用 `platform_models` 和 `model_rates`。M16 补充请求记录，分别保存供应商请求号、费率快照、计费归属、用量和最终状态 | `GET /api/v1/models`、`POST /api/v1/tasks/{task_id}/chat/completions`。`/ops/models` 维护目录和费率 |
 | 商品与支付 | `products`、`orders`、`payment_events`、`subscriptions`、`grant_events`。渠道事件唯一、订单快照固定。会员每个订阅周期只赠一次，积分包每笔有效订单只发一次 | `/ops/products`、`GET /products`、`POST /orders`、`GET /orders/{id}`、支付渠道回调 |
@@ -142,9 +142,9 @@ M09 已落地的数据结构和输入校验见[实际契约](#m09-实际契约--
 
 迁移、用户注册和企业开通都在数据库事务中创建账户。`grant_credits` 仅作为支付发放、开发种子或运营补偿等可信服务端事务的函数提供，不开放任意积分的用户或 Web API。入账先锁定账户，重放相同业务来源和相同金额返回原流水，复用任一唯一键但改变金额、来源或请求键返回冲突。测试冲正只能全额撤回尚未消费的原批次，新增负流水而不修改既有记录。并发重复入账与并发冲正分别只落一条流水。月会员赠分与积分包发放由 M18 的有效订单事件调用此函数。
 
-认证用户可读取 `GET /api/v1/credits/balance` 和 `GET /api/v1/credits/entries`。默认是当前账号个人空间。传 `tenant_id` 时，服务端实时读取当前有效企业成员关系后再查该企业共享池。无关企业统一返回 404。流水按创建时间和 UUID 稳定倒序分页，其他账户的游标返回空页。响应中的余额均为整数单位。`available_units` 是未过期批次中尚未被有效预占的余额。
+认证用户可读取 `GET /api/v1/credits/balance` 和 `GET /api/v1/credits/entries`。默认是当前账号个人空间。传 `tenant_id` 时，服务端实时读取当前有效企业成员关系后再查该企业共享池。无关企业统一返回 404。流水按创建时间和 UUID 稳定倒序分页，其他账户的游标返回空页。响应中的金额均为整数单位。`available_units` 是未过期批次中扣除有效预占后的余额；`reserved_units` 单独返回当前尚未结算且仍在有效批次上的预占数。`balance_units - available_units` 还可能包含已过期余额，不能用作预占数。
 
-Web 账号页 `/account/credits` 显示个人账户。选择 `/account/credits?tenant_id={uuid}` 查看本人可访问的企业共享池。页面展示账户余额、扣除有效预占后的未过期可用余额及只读的入账、冲正和扣费流水，不提供手工充值。M14 暂无面向客户的赠分或充值入口，模型推理扣费仍待 M16 接入。
+Web 账号页 `/account/credits` 显示个人账户。选择 `/account/credits?tenant_id={uuid}` 查看本人可访问的企业共享池。页面展示账户余额、扣除有效预占后的未过期可用余额及只读的入账、冲正和扣费流水，不提供手工充值。M14 不提供赠分或充值入口，模型推理预占和扣费已由 M16 接入。
 
 **M14 验收**　[`test_credits.py`](../api/tests/test_credits.py) 在隔离 PostgreSQL 覆盖 0013 升级、重复执行迁移、既有与新建空间回填、0.0001 积分精度与溢出拒绝、过期批次可用额、重复入账、键冲突、并发重放、冲正、流水更新和删除拒绝、跨账户批次及冲正外键、个人与企业账本隔离、外企业拒绝和 Web 账号账页。M15 的 `0015_credit_reservations` 将扣费流水扩展为追加式 `spend` 记录，并保存与入账批次的分配关系。货币金额和积分不直接换算，M18 商品快照负责分别固定金额、币种与整数发分数，当前不配置尚未确认的兑换比率。
 
@@ -171,6 +171,16 @@ Web 账号页 `/account/credits` 显示个人账户。选择 `/account/credits?t
 上游失败若不能确定服务商是否已处理请求，或响应缺少有效 Token 用量，则计费状态为 `unknown`，积分批次及额度继续预占。运营端 `/ops/calls/{call_id}` 可依据供应商账单录入输入、输出 Token 并结算，或在确认请求未发送时释放。成功调用不能以“未发送”理由释放，任何已解决的请求不能二次操作。超额核对返回可读说明，不改变待核对预占。企业或成员之后停用不会改变原请求绑定的付款归属。试运行不扣客户积分。
 
 **M16 验收**　隔离 PostgreSQL 下 [`test_model_calls.py`](../api/tests/test_model_calls.py) 5 项通过，API 全量 `79 passed, 1 skipped`。覆盖个人与企业扣款隔离、余额不足不请求上游、费率快照、累计向上取整、上游限流结果待核对、人工按真实 Token 核对、超额拒绝后维持冻结、明确未发送后释放、重复核对冲突，以及原有成功、流式、中断、审计原文和供应商密钥遮罩回归。迁移 `0016_model_billing` 已应用，`alembic check` 无差异。
+
+### M17 本人模型调用摘要接口
+
+`GET /api/v1/credits/calls` 复用余额和账本的付款空间选择。省略 `tenant_id` 时只读取当前账号个人空间任务；指定企业 `tenant_id` 时，先检查有效成员和 `model.invoke` 权限。查询再以 `TaskOwner.user_id` 限定发起人为当前账号，因此企业员工只能看到本人在企业池扣款的调用，不能浏览同事记录。对其他企业请求统一返回 404。响应设置 `Cache-Control: no-store`。
+
+响应字段为调用 ID、任务 ID、平台模型标识、推理状态、计费状态、实扣积分单位、供应商实际返回的 Token 计数、开始时间、总耗时、首 Token 延迟和经过服务端清理的错误摘要。不包含原始请求体、系统提示词、工具定义、鉴权头或原始响应。运营端 `/ops/calls` 保留单次调用原文及访问审计，二者权限不可互换。余额响应同时提供 `balance_units`、`available_units` 和独立统计的 `reserved_units`，桌面不通过余额差值估算预占。
+
+支持 `limit` 1–100（默认 50）与 UUID `cursor`，按 `started_at DESC, id DESC` 稳定分页。游标记录须属于同一用户和当前付款空间，否则返回空页。接口读取最近模型记录而不新增计费状态或数据库迁移。
+
+**M17 API 验收**　模型调用专项覆盖个人/企业空间筛选、其他用户记录排除、其他企业 404、实际 Token 与计费状态返回，以及提示词和原始响应字段不外泄。桌面以当前空间为源分别加载余额、10 条流水和 50 条调用摘要。
 
 ### 每次模型调用
 

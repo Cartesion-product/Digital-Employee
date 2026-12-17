@@ -109,6 +109,7 @@ def test_monthly_limit_reserve_settle_and_personal_credit_isolation(auth_client,
     ).json()
     assert balance["balance_units"] == 10_000_000
     assert balance["available_units"] == 9_500_000
+    assert balance["reserved_units"] == 500_000
 
     with Session(engine) as db, db.begin():
         settled = settle_reservation(db, reservation, 120_000, actor_id=employee_id)
@@ -137,6 +138,7 @@ def test_monthly_limit_reserve_settle_and_personal_credit_isolation(auth_client,
         f"/api/v1/credits/balance?tenant_id={alpha}", headers=signed_in(client, "employee@example.com")
     ).json()
     assert api_balance["balance_units"] == api_balance["available_units"] == 9_880_000
+    assert api_balance["reserved_units"] == 0
     personal_balance = client.get(
         "/api/v1/credits/balance", headers=signed_in(client, "employee@example.com")
     ).json()
