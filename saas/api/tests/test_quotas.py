@@ -273,8 +273,10 @@ def test_limit_reduction_keeps_inflight_reservation_and_zero_blocks_new_work(aut
         assert employee_quota.reserved_units == 500_000
     with Session(engine) as db, db.begin():
         settle_reservation(db, reservation, 120_000)
-    with pytest.raises(ApiError, match="monthly limit"):
+    with pytest.raises(ApiError) as denied:
         _reserve(engine, alpha, employee, employee_id, None, 300_000, "new-after-lower")
+    assert denied.value.code == "quota_exceeded"
+    assert denied.value.headers["X-Quota-Scope"] == "employee"
 
     with Session(engine) as db, db.begin():
         set_quota_policy(
@@ -289,8 +291,10 @@ def test_limit_reduction_keeps_inflight_reservation_and_zero_blocks_new_work(aut
             ),
             "zero-limit",
         )
-    with pytest.raises(ApiError, match="monthly limit"):
+    with pytest.raises(ApiError) as denied:
         _reserve(engine, alpha, employee, employee_id, None, 1, "blocked-at-zero")
+    assert denied.value.code == "quota_exceeded"
+    assert denied.value.headers["X-Quota-Scope"] == "employee"
 
     with Session(engine) as db, db.begin():
         set_quota_policy(
@@ -345,7 +349,7 @@ def test_month_crossing_settlement_keeps_original_cycle_and_holds_expired_lots(a
         assert lot.remaining_units == 80_000
         reservation_after = db.get(CreditReservation, reservation)
         assert reservation_after.cycle_start.isoformat() == "2026-06-01"
-    with pytest.raises(ApiError, match="insufficient available credits"):
+    with pytest.raises(ApiError, match="企业共享池可用积分不足"):
         _reserve(
             engine,
             alpha,

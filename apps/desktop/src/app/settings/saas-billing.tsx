@@ -7,7 +7,13 @@ import type { saasAccountController } from '@/store/saas-account'
 import type { SaaSBillingOverview, SaaSModelCallUsage } from '../../../electron/saas-account-types'
 
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
-type LoadState = { loading: boolean; error: boolean; data: SaaSBillingOverview | null }
+interface LoadState {
+  scope: string
+  loading: boolean
+  error: 'workspace' | 'unavailable' | null
+  data: SaaSBillingOverview | null
+}
+const empty: LoadState = { scope: '', loading: false, error: null, data: null }
 
 function points(units: number, scale: number) {
   if (!Number.isSafeInteger(units) || !Number.isSafeInteger(scale) || scale <= 0) {
@@ -21,41 +27,52 @@ function time(value: string) {
   return Number.isNaN(parsed.valueOf()) ? '时间未知' : parsed.toLocaleString('zh-CN', { hour12: false })
 }
 
+const billingLabels = new Map([
+  ['unknown', '待核对'],
+  ['reserved', '已预占'],
+  ['settled', '已结算'],
+  ['released', '已释放预占'],
+  ['free', '免费'],
+  ['not_sent', '未发送'],
+  ['denied', '预算拒绝'],
+  ['test', '测试调用'],
+  ['unbilled', '未计费']
+])
+
 function callState(call: SaaSModelCallUsage) {
-  if (call.billing_state === 'unknown' || call.billing_state === 'reserved') {
-    return '待核对'
-  }
-  if (call.billing_state === 'settled') {
-    return '已结算'
-  }
-  if (call.billing_state === 'free') {
-    return '免费'
-  }
-  if (call.billing_state === 'not_sent') {
-    return '未发送'
-  }
-  if (call.billing_state === 'denied') {
+  const billing = billingLabels.get(call.billing_state)
+  if (call.billing_state === 'denied' || call.state === 'denied') {
     return '预算拒绝'
-  }
-  if (call.billing_state === 'test') {
-    return '测试调用'
-  }
-  if (call.billing_state === 'unbilled') {
-    return '未计费'
   }
   if (call.state === 'success') {
-    return '已完成'
+    return billing ?? '已完成'
   }
-  if (call.state === 'denied') {
-    return '预算拒绝'
+  const status = { interrupted: '已中断', running: '处理中', failed: '调用失败' }[call.state]
+  return billing ? [status, billing].join(' · ') : status
+}
+
+function taskUsage(calls: SaaSModelCallUsage[], scale: number) {
+  const parts: string[] = []
+  const tokens = calls.map(call => call.usage.total_tokens).filter(value => value != null)
+  const charges = calls.map(call => call.charged_units).filter(value => value != null)
+  if (tokens.length) {
+    const total = tokens.reduce((sum, value) => sum + value, 0)
+    parts.push((tokens.length === calls.length ? '' : '已知 ') + total.toLocaleString('zh-CN') + ' Token')
   }
-  if (call.state === 'interrupted') {
-    return '已中断'
+  if (charges.length) {
+    const total = charges.reduce((sum, value) => sum + value, 0)
+    parts.push((charges.length === calls.length ? '' : '已扣 ') + points(total, scale) + ' 积分')
   }
-  if (call.state === 'running') {
-    return '处理中'
+  if (calls.some(call => call.billing_state === 'unknown')) {
+    parts.push('用量待确认')
   }
-  return '调用失败'
+  if (calls.some(call => call.billing_state === 'reserved')) {
+    parts.push('有在途预占')
+  }
+  if (calls.some(call => call.billing_state === 'denied')) {
+    parts.push('预算拒绝')
+  }
+  return parts.join(' · ') || callState(calls[0])
 }
 
 function callsByTask(calls: SaaSModelCallUsage[]) {
@@ -73,24 +90,34 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
   const { snapshot } = useStore(controller.spaceState)
   const scopeKey = snapshot ? JSON.stringify([snapshot.context.user_id, snapshot.selection]) : ''
   const [reloadKey, setReloadKey] = useState(0)
-  const [state, setState] = useState<LoadState>({ loading: false, error: false, data: null })
+  const [loaded, setState] = useState<LoadState>(empty)
+  // Hide the previous payer's numbers on the very render that changes the label.
+  const state = loaded.scope === scopeKey && !snapshot?.issue ? loaded : empty
 
   useEffect(() => {
     if (phase !== 'signed-in' || !snapshot || snapshot.issue) {
-      setState({ loading: false, error: false, data: null })
+      setState(empty)
       return
     }
     let active = true
-    setState({ loading: true, error: false, data: null })
+    setState({ ...empty, scope: scopeKey, loading: true })
     void controller.billing().then(
       data => {
-        if (active) {
-          setState({ loading: false, error: false, data })
+        if (!active) {
+          return
         }
+        // The shared main process may have switched workspaces in another window.
+        const { selection, context } = snapshot
+        const tenant = selection.kind === 'enterprise' ? selection.tenant_id : null
+        if (data.userId !== context.user_id || data.tenantId !== tenant || data.balance.space !== selection.kind) {
+          setState({ ...empty, scope: scopeKey, error: 'workspace' })
+          return
+        }
+        setState({ ...empty, scope: scopeKey, data })
       },
       () => {
         if (active) {
-          setState({ loading: false, error: true, data: null })
+          setState({ ...empty, scope: scopeKey, error: 'unavailable' })
         }
       }
     )
@@ -112,6 +139,14 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
   const scale = state.data?.balance.points_per_credit ?? 10_000
   const balance = state.data?.balance
 
+  async function refreshWorkspace() {
+    await controller.readSpace()
+    // A changed snapshot triggers its own load. Retry explicitly if the store reused it.
+    if (controller.spaceState.get().snapshot === snapshot) {
+      setReloadKey(value => value + 1)
+    }
+  }
+
   return (
     <section aria-label="积分与模型用量" className="mt-6 space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -122,7 +157,7 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
           </p>
         </div>
         <Button
-          disabled={state.loading || !snapshot}
+          disabled={state.loading || !snapshot || Boolean(snapshot.issue) || state.error === 'workspace'}
           onClick={() => setReloadKey(value => value + 1)}
           size="sm"
           variant="outline"
@@ -133,15 +168,23 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
 
       {snapshot?.issue && (
         <p className="text-sm text-muted-foreground" role="status">
-          空间状态已变化，请刷新工作空间后查看账单。
+          空间状态已变化，请重新选择工作空间后查看账单。
         </p>
+      )}
+      {state.error === 'workspace' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          <span>当前工作空间已变化，请刷新后查看账单。</span>
+          <Button onClick={() => void refreshWorkspace()} size="inline" variant="textStrong">
+            刷新工作空间
+          </Button>
+        </div>
       )}
       {!snapshot && (
         <p className="text-sm text-muted-foreground" role="status">
           正在读取工作空间余额…
         </p>
       )}
-      {state.error && (
+      {state.error === 'unavailable' && (
         <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
           <span>余额暂时无法读取，请检查账号连接后重试。</span>
           <Button onClick={() => setReloadKey(value => value + 1)} size="inline" variant="textStrong">
@@ -179,21 +222,13 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
               <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">当前空间还没有模型调用记录。</p>
             ) : (
               groups.map(([task, calls]) => {
-                const tokens = calls.reduce((total, call) => total + (call.usage.total_tokens ?? 0), 0)
-                const charged = calls.reduce((total, call) => total + (call.charged_units ?? 0), 0)
-                const pending = calls.some(
-                  call => call.billing_state === 'unknown' || call.billing_state === 'reserved'
-                )
                 return (
                   <details className="rounded-md border bg-card" key={task}>
                     <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2.5">
                       <span className="text-sm font-medium">
                         任务 {task.slice(0, 8)} · {calls.length} 次调用
                       </span>
-                      <span className="text-xs text-muted-foreground">
-                        {tokens.toLocaleString('zh-CN')} Token · {points(charged, scale)} 积分
-                        {pending ? ' · 有待核对用量' : ''}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{taskUsage(calls, scale)}</span>
                     </summary>
                     <div className="divide-y border-t px-3">
                       {calls.map(call => (
@@ -206,7 +241,12 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
                             <p className="mt-0.5 text-muted-foreground">
                               {time(call.started_at)} · 输入 {call.usage.prompt_tokens?.toLocaleString('zh-CN') ?? '—'}{' '}
                               / 输出 {call.usage.completion_tokens?.toLocaleString('zh-CN') ?? '—'} Token
-                              {call.duration_ms === null ? '' : ` · ${call.duration_ms.toLocaleString('zh-CN')} ms`}
+                              {call.first_byte_ms == null
+                                ? ''
+                                : ` · 首字节 ${call.first_byte_ms.toLocaleString('zh-CN')} ms`}
+                              {call.duration_ms == null
+                                ? ''
+                                : ` · 总耗时 ${call.duration_ms.toLocaleString('zh-CN')} ms`}
                             </p>
                             {call.error && <p className="mt-0.5 text-destructive">{call.error}</p>}
                           </div>

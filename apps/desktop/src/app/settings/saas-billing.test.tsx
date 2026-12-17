@@ -26,11 +26,13 @@ const context = {
   ]
 }
 
-function overview(balanceUnits = 1_002_500): SaaSBillingOverview {
+function overview(balanceUnits = 1_002_500, tenantId: string | null = null): SaaSBillingOverview {
   return {
+    userId: account.id,
+    tenantId,
     balance: {
       account_id: 'account',
-      space: 'personal',
+      space: tenantId ? 'enterprise' : 'personal',
       balance_units: balanceUnits,
       available_units: 750_000,
       reserved_units: 250_000,
@@ -84,7 +86,10 @@ async function setup(billing: () => Promise<SaaSBillingOverview>) {
 afterEach(cleanup)
 
 it('shows the active payer balance and groups the account holder’s calls by task', async () => {
-  const billing = vi.fn<() => Promise<SaaSBillingOverview>>().mockResolvedValue(overview())
+  const billing = vi
+    .fn<() => Promise<SaaSBillingOverview>>()
+    .mockResolvedValueOnce(overview())
+    .mockResolvedValueOnce(overview(230_000, 'tenant'))
   const { controller, native } = await setup(billing)
   expect(controller.spaceState.get().snapshot?.selection).toEqual({ kind: 'personal' })
   const { container } = render(<SaaSBillingSettings controller={controller} />)
@@ -113,6 +118,24 @@ it('shows the active payer balance and groups the account holder’s calls by ta
   })
   await waitFor(() => expect(native.billing).toHaveBeenCalledTimes(2))
   expect(await screen.findByText('甲企业 · 企业共享池，仅展示当前账号发起的调用。')).toBeTruthy()
+  expect(await screen.findByText('23')).toBeTruthy()
+  expect(screen.queryByText('100.25')).toBeNull()
+})
+
+it('withholds a different window’s payer and reloads the workspace before retry', async () => {
+  const billing = vi
+    .fn<() => Promise<SaaSBillingOverview>>()
+    .mockResolvedValueOnce(overview(990_000, 'another-tenant'))
+    .mockResolvedValueOnce(overview())
+  const { controller, native } = await setup(billing)
+  render(<SaaSBillingSettings controller={controller} />)
+
+  const refresh = await screen.findByRole('button', { name: '刷新工作空间' })
+  expect(screen.queryByText('99')).toBeNull()
+  expect(screen.queryByText(/任务 12345678/)).toBeNull()
+  fireEvent.click(refresh)
+  expect(await screen.findByText('100.25')).toBeTruthy()
+  expect(native.space).toHaveBeenCalledTimes(2)
 })
 
 it('discards a late result from the previous payer space', async () => {
@@ -123,7 +146,7 @@ it('discards a late result from the previous payer space', async () => {
   const billing = vi
     .fn<() => Promise<SaaSBillingOverview>>()
     .mockReturnValueOnce(personalResult)
-    .mockResolvedValueOnce(overview(230_000))
+    .mockResolvedValueOnce(overview(230_000, 'tenant'))
   const { controller } = await setup(billing)
   render(<SaaSBillingSettings controller={controller} />)
   await waitFor(() => expect(billing).toHaveBeenCalledTimes(1))
@@ -166,4 +189,44 @@ it('offers retry after a read failure and explains empty calls and ledger', asyn
   expect(await screen.findByText('当前空间还没有模型调用记录。')).toBeTruthy()
   expect(screen.getByText('暂无积分流水。')).toBeTruthy()
   expect(billing).toHaveBeenCalledTimes(2)
+})
+
+it('distinguishes an interrupted call from its pending charge and keeps missing usage unknown', async () => {
+  const bill = overview()
+  Object.assign(bill.calls.items[0], {
+    state: 'interrupted',
+    billing_state: 'unknown',
+    charged_units: null,
+    usage: {},
+    error: '上游连接中断'
+  })
+  const { controller } = await setup(async () => bill)
+  const { container } = render(<SaaSBillingSettings controller={controller} />)
+
+  await screen.findByText(/任务 12345678/)
+  const summary = container.querySelector('summary')!
+  expect(summary.textContent).toContain('用量待确认')
+  expect(summary.textContent).not.toContain('0 积分')
+  fireEvent.click(summary)
+  expect(screen.getByText(/已中断 · 待核对/)).toBeTruthy()
+  expect(screen.getByText('上游连接中断')).toBeTruthy()
+  expect(screen.getByText(/首字节 210 ms/)).toBeTruthy()
+})
+
+it('keeps a budget refusal visible with the action to take and no invented token total', async () => {
+  const bill = overview()
+  Object.assign(bill.calls.items[0], {
+    state: 'failed',
+    billing_state: 'denied',
+    charged_units: null,
+    usage: {},
+    error: '部门本月可用额度不足，请联系企业管理员调整限额。'
+  })
+  const { controller } = await setup(async () => bill)
+  const { container } = render(<SaaSBillingSettings controller={controller} />)
+  await screen.findByText(/任务 12345678/)
+  expect(container.querySelector('summary')?.textContent).toContain('预算拒绝')
+  expect(container.querySelector('summary')?.textContent).not.toContain('0 Token')
+  fireEvent.click(container.querySelector('summary')!)
+  expect(screen.getByText(/请联系企业管理员调整限额/)).toBeTruthy()
 })

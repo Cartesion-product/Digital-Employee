@@ -539,7 +539,7 @@ export function registerSaaSAccount(
     ) {
       throw new Error('saas_account_unavailable')
     }
-    return { balance, entries, calls }
+    return { userId: initial.account.id, tenantId: tenant ?? null, balance, entries, calls }
   }
 
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i

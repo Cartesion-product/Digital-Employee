@@ -1,10 +1,11 @@
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from io import BytesIO
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Barrier, Thread
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,7 +18,8 @@ from saas_api.credits import grant_credits
 from saas_api.credits_models import CreditAccount, CreditLedgerEntry
 from saas_api.quota_models import CreditReservation
 from saas_api.model_calls import ModelCall, Recorder
-from saas_api.organizations.models import AuditEvent
+from saas_api.organizations.models import AuditEvent, MemberDepartment
+from saas_api.quotas import QuotaPolicyChange, set_quota_policy
 from saas_api.vault import unseal
 from test_enterprise_members import web_login
 from test_invitations import hidden, signed_in
@@ -441,4 +443,98 @@ def test_model_call_reserves_and_settles_personal_credits(auth_client, organizat
     with Session(engine) as db:
         denied_call = db.get(ModelCall, denied_ref)
         assert denied_call.state == "failed" and denied_call.billing_state == "denied"
-        assert denied_call.error == "The personal credit balance has insufficient available credits"
+        assert "个人可用积分不足" in denied_call.error
+
+
+def test_parallel_tasks_keep_their_payer_through_failure_and_revocation(
+    auth_client, organization, provider, monkeypatch
+):
+    engine, accounts, tenant, _, sales, finance, member = organization
+    client = auth_client
+    url, received = provider
+    path, form = configure(client, engine, url)
+    assert client.post(f"{path}/rates", data={
+        "csrf": form["csrf"], "revision": "2", "input_points": "1", "output_points": "2",
+    }).status_code == 200
+    headers = signed_in(client, "employee@example.com")
+
+    def task(space):
+        response = client.post("/api/v1/tasks", headers=headers, json={
+            "space": space, "request_id": str(uuid4()),
+        })
+        assert response.status_code == 200
+        return response.json()["task_id"]
+
+    def invoke(task_id, content):
+        return client.post(f"/api/v1/tasks/{task_id}/chat/completions", headers=headers, json={
+            "model": DATA["code"], "messages": [{"role": "user", "content": content}],
+        })
+
+    def fund(condition, label):
+        with Session(engine) as db, db.begin():
+            account = db.scalars(select(CreditAccount).where(condition)).one()
+            grant_credits(db, account.id, Decimal(10), source_type="test",
+                          source_key=label, idempotency_key=label)
+            return account.id
+
+    scope = {"kind": "enterprise", "tenant_id": str(tenant), "membership_id": str(member)}
+    work = task({**scope, "department_id": str(sales)})
+    private = task({"kind": "personal"})
+    personal = fund(CreditAccount.personal_workspace_id == UUID(accounts["employee"]["personal_workspace_id"]), "personal")
+    empty = invoke(work, "unfunded")
+    assert empty.status_code == 402 and empty.json()["error"]["code"] == "insufficient_enterprise_credits"
+    assert received == []
+    pool = fund(CreditAccount.tenant_id == tenant, "enterprise")
+
+    # Both calls must hold a reservation before either can finish.
+    barrier = Barrier(2)
+    upstream = inference.upstream
+
+    def overlap(*args):
+        barrier.wait(timeout=10)
+        return upstream(*args)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as threads:
+        patch.setattr(inference, "upstream", overlap)
+        results = list(threads.map(invoke, (work, private), ("enterprise", "personal")))
+    assert [result.status_code for result in results] == [200, 200]
+    with Session(engine) as db:
+        for result, task_id, payer in zip(results, (work, private), (pool, personal), strict=True):
+            call = db.get_one(ModelCall, UUID(result.headers["X-Request-ID"]))
+            entry = db.scalars(select(CreditLedgerEntry).where(
+                CreditLedgerEntry.reservation_id == call.reservation_id
+            )).one()
+            assert str(call.task_id) == task_id
+            assert entry.account_id == payer and entry.amount_units == -call.charged_units == -2
+
+    failed = invoke(work, "error")
+    assert failed.status_code == 502 and len(received) == 3
+    with Session(engine) as db, db.begin():
+        call = db.get_one(ModelCall, UUID(failed.headers["X-Request-ID"]))
+        assert call.billing_state == "unknown"
+        assert db.get_one(CreditReservation, call.reservation_id).account_id == pool
+        set_quota_policy(db, tenant, UUID(accounts["admin"]["id"]), QuotaPolicyChange(
+            scope_type="department", department_id=sales, monthly_limit_units=0, expected_revision=0,
+        ), "sales-limit")
+    denied = invoke(work, "over budget")
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "quota_exceeded"
+    assert denied.headers["X-Quota-Scope"] == "department"
+    items = client.get(f"/api/v1/credits/calls?tenant_id={tenant}", headers=headers).json()["items"]
+    assert items[0]["billing_state"] == "denied" and "部门" in items[0]["error"]
+    assert {item["task_id"] for item in items} == {work}
+    with Session(engine) as db, db.begin():
+        db.delete(db.get_one(MemberDepartment, (tenant, member, sales)))
+        db.add(MemberDepartment(tenant_id=tenant, membership_id=member, department_id=finance))
+    assert invoke(work, "transferred").status_code == 403
+    moved = task({**scope, "department_id": str(finance)})
+    assert client.post(f"/api/v1/tenants/{tenant}/memberships/me/leave", headers=headers).status_code == 200
+    assert invoke(moved, "left").status_code == 403
+    assert client.get(f"/api/v1/models?task_id={moved}", headers=headers).status_code == 403
+    assert client.get(f"/api/v1/credits/calls?tenant_id={tenant}", headers=headers).status_code == 404
+    assert len(received) == 3
+    with Session(engine) as db:
+        assert db.get_one(CreditAccount, pool).balance_units == 99_998
+        assert db.get_one(CreditAccount, personal).balance_units == 99_998
+    assert invoke(private, "still personal").status_code == 200
+    items = client.get("/api/v1/credits/calls", headers=headers).json()["items"]
+    assert [item["task_id"] for item in items] == [private, private]

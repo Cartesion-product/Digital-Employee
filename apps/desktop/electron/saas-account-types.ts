@@ -110,6 +110,8 @@ export interface SaaSModelCallUsage {
 }
 
 export interface SaaSBillingOverview {
+  userId: string
+  tenantId: string | null
   balance: SaaSCreditBalance
   entries: { items: SaaSCreditEntry[]; next_cursor: string | null }
   calls: { items: SaaSModelCallUsage[]; next_cursor: string | null }

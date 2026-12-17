@@ -9,16 +9,38 @@ import { writeSecretFileAtomic } from './hardening'
 import type { SaaSSessionTask } from './saas-account-types'
 
 export function taskKey(connection: string | null, profile: string, session: string) {
-  return createHash('sha256').update(JSON.stringify([connection, profile, session])).digest('hex')
+  return createHash('sha256')
+    .update(JSON.stringify([connection, profile, session]))
+    .digest('hex')
 }
 
-function fail(response: ServerResponse, status: number) {
+const modelErrors = new Map([
+  ['insufficient_personal_credits', '个人可用积分不足，请在账号设置中查看余额和在途预占。'],
+  ['insufficient_enterprise_credits', '企业共享池可用积分不足，请联系企业管理员。'],
+  ['model_denied', '此模型已下架或超出可用范围，请重新选择。'],
+  ['task_department_unavailable', '原计费部门已不可用，请在账号设置中选择新部门并新建对话。'],
+  ['task_membership_unavailable', '原企业成员权限已失效，请在账号设置中刷新工作空间。']
+])
+
+// Only local copy may cross the model bridge. Never relay an upstream error body.
+async function modelErrorMessage(result: Response) {
+  const body = (await result.json().catch(() => null)) as { error?: { code?: string } } | null
+  const code = body?.error?.code
+  if (code === 'quota_exceeded') {
+    const scope = result.headers.get('X-Quota-Scope')
+    const label = scope === 'employee' ? '员工' : scope === 'department' ? '部门' : '企业'
+    return label + '本月可用额度不足，请联系企业管理员调整限额。'
+  }
+  return code ? modelErrors.get(code) : undefined
+}
+
+function fail(response: ServerResponse, status: number, message = 'Zeroth AI request unavailable') {
   if (response.headersSent) {
     response.destroy()
     return
   }
   response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify({ error: { message: 'Zeroth AI request unavailable' } }))
+  response.end(JSON.stringify({ error: { message } }))
 }
 
 // The gateway gets a loopback-only capability. Neither account nor provider
@@ -28,7 +50,9 @@ async function readBody(request: IncomingMessage, limit: number) {
   let bytes = 0
   for await (const part of request) {
     bytes += part.length
-    if (bytes > limit) {return}
+    if (bytes > limit) {
+      return
+    }
     parts.push(part)
   }
   return Buffer.concat(parts)
@@ -52,11 +76,17 @@ async function connectorTarget(
   mcpPath: string,
   connector: BridgeOptions['connector']
 ): Promise<ResolvedTarget | BridgeFailure> {
-  if (!connector || request.method !== 'POST') {return { status: 405 }}
+  if (!connector || request.method !== 'POST') {
+    return { status: 405 }
+  }
   const body = await readBody(request, 2 * 1024 * 1024)
-  if (!body) {return { status: 413 }}
+  if (!body) {
+    return { status: 413 }
+  }
   const target = await connector(mcpPath).catch(() => null)
-  if (!target) {return { status: 403 }}
+  if (!target) {
+    return { status: 403 }
+  }
   return { ...target, body, mcpPath: true }
 }
 
@@ -70,17 +100,23 @@ async function taskTarget(
     return { route: id ? '/api/v1/models?tenant_id=' + encodeURIComponent(id) : '/api/v1/models', mcpPath: false }
   }
   const match = /^\/([a-f0-9]{64})\/(models|chat\/completions)$/.exec(request.url ?? '')
-  if (!match || request.method !== (match[2] === 'models' ? 'GET' : 'POST')) {return { status: 404 }}
+  if (!match || request.method !== (match[2] === 'models' ? 'GET' : 'POST')) {
+    return { status: 404 }
+  }
   const record = JSON.parse(readFileSync(path.join(scope, 'saas-tasks', match[1] + '.json'), 'utf8')) as SaaSSessionTask
-  if (!/^[a-f0-9-]{36}$/i.test(record.taskId) ||
-      taskKey(record.connectionId, record.profile, record.sessionId) !== match[1]) {
+  if (
+    !/^[a-f0-9-]{36}$/i.test(record.taskId) ||
+    taskKey(record.connectionId, record.profile, record.sessionId) !== match[1]
+  ) {
     return { status: 403 }
   }
   if (match[2] === 'models') {
     return { route: '/api/v1/models?task_id=' + record.taskId, mcpPath: false }
   }
   const body = await readBody(request, 16 * 1024 * 1024)
-  if (!body) {return { status: 413 }}
+  if (!body) {
+    return { status: 413 }
+  }
   return { route: '/api/v1/tasks/' + record.taskId + '/chat/completions', body, mcpPath: false }
 }
 
@@ -106,7 +142,7 @@ async function forwardTarget(
   options: BridgeOptions,
   abort: AbortController
 ) {
-  const authorization = target.authorization ?? await options.authorize()
+  const authorization = target.authorization ?? (await options.authorize())
   const result = await fetch(options.origin + target.route, {
     method: request.method,
     body: target.body ? new Uint8Array(target.body) : undefined,
@@ -121,8 +157,12 @@ async function forwardTarget(
     return
   }
   if (!result.ok || !result.body) {
-    await result.body?.cancel()
-    fail(response, result.status)
+    if (!target.mcpPath && result.status >= 400 && result.status < 500) {
+      fail(response, result.status, await modelErrorMessage(result))
+    } else {
+      await result.body?.cancel()
+      fail(response, result.status)
+    }
     return
   }
   response.writeHead(200, { 'Content-Type': result.headers.get('content-type') ?? 'application/json' })
@@ -134,9 +174,13 @@ async function serveBridgeRequest(request: IncomingMessage, response: ServerResp
   response.on('close', () => abort.abort())
   try {
     const mcpPath = request.url?.startsWith('/mcp/') ? request.url : undefined
-    if (!hasBridgeTicket(request, mcpPath, options)) {return fail(response, 403)}
+    if (!hasBridgeTicket(request, mcpPath, options)) {
+      return fail(response, 403)
+    }
     const target = await resolveTarget(request, options)
-    if ('status' in target) {return fail(response, target.status)}
+    if ('status' in target) {
+      return fail(response, target.status)
+    }
     await forwardTarget(request, response, target, options, abort)
   } catch {
     fail(response, 503)
@@ -160,7 +204,10 @@ export function startModelBridge(
   server.listen(0, '127.0.0.1', () => {
     const address = server.address()
     if (address && typeof address !== 'string') {
-      writeSecretFileAtomic(file, JSON.stringify({ port: address.port, ticket, mcpTicket: connector ? mcpTicket : undefined }))
+      writeSecretFileAtomic(
+        file,
+        JSON.stringify({ port: address.port, ticket, mcpTicket: connector ? mcpTicket : undefined })
+      )
     }
   })
   server.unref()

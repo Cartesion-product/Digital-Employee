@@ -24,6 +24,7 @@ from .quota_models import (
 )
 
 QuotaScope = Literal["enterprise", "department", "employee"]
+QUOTA_LABELS = {"enterprise": "企业", "department": "部门", "employee": "员工"}
 ACTIVE_RESERVATIONS = ("reserved", "unknown")
 
 
@@ -385,13 +386,18 @@ def reserve_credits(
             used = usage.used_units
             reserved_now = usage.reserved_units
             if used + reserved_now + amount_units > policy.monthly_limit_units:
-                raise ApiError(409, "quota_exceeded", "The request exceeds an enterprise monthly limit")
+                raise ApiError(
+                    409,
+                    "quota_exceeded",
+                    f"{QUOTA_LABELS[policy.scope_type]}本月可用额度不足，请联系企业管理员调整限额。",
+                    headers={"X-Quota-Scope": policy.scope_type},
+                )
         usages.append(usage)
 
     lots = _available_lots(db, account.id, moment)
     available = sum(available_units for _, available_units in lots)
     if available < amount_units:
-        raise ApiError(402, "insufficient_enterprise_credits", "The enterprise credit pool has insufficient available credits")
+        raise ApiError(402, "insufficient_enterprise_credits", "企业共享池可用积分不足，请联系企业管理员。")
 
     reservation = CreditReservation(
         id=uuid4(),
@@ -482,7 +488,7 @@ def reserve_personal_credits(
     cycle_start, cycle_end = monthly_cycle(moment)
     lots = _available_lots(db, account.id, moment)
     if sum(available_units for _, available_units in lots) < amount_units:
-        raise ApiError(402, "insufficient_personal_credits", "The personal credit balance has insufficient available credits")
+        raise ApiError(402, "insufficient_personal_credits", "个人可用积分不足，请在账号设置中查看余额和在途预占。")
     reservation = CreditReservation(
         id=uuid4(),
         account_id=account.id,

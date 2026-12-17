@@ -141,7 +141,31 @@ M05 的账号设置通过主进程读取 `GET /api/v1/context`，展示已登录
 
 页面分别展示账户余额、未过期可用积分和服务端返回的有效在途预占数，避免把过期余额误显示为预占。调用按任务折叠汇总，并显示模型、状态、时间、输入/输出 Token、耗时、已扣积分和可用的错误摘要。账本显示入账、冲正及模型消费。API 不返回提示词、工具定义、鉴权信息或原始模型响应，完整调用原文仍仅在运营审计页面查看。调用分页接口目前由桌面取首 50 条，流水取首 10 条，用户可手动刷新。
 
-**自动化验收**　[`saas-billing.test.tsx`](../../apps/desktop/src/app/settings/saas-billing.test.tsx) 覆盖个人与企业付款空间显示、任务归组、迟到空间结果隔离、失败重试及空数据。API 的个人/企业归属、调用人隔离、其他企业拒绝和摘要字段由 [`test_model_calls.py`](../../saas/api/tests/test_model_calls.py) 覆盖。真实 Electron 中个人与企业空间的多轮工具调用、账单及账本逐笔对账仍待执行，完成前 M17 保持开发中。
+**桌面进程与渲染层**　[预加载桥](../../apps/desktop/electron/preload.ts) 只允许无参数的 `saasAccount.billing()`。主进程从已登录会话及已验证的工作空间确定付款方，返回摘要和本次读取对应的用户、企业标识。渲染层在切换空间的第一帧隐藏旧数据，丢弃迟到结果。如果另一窗口已经切换付款方，当前页隐藏不匹配的账单并提供「刷新工作空间」。原会话的付款方始终由服务端任务决定。
+
+**调用状态**　任务行显示实际已知的 Token 和扣分。用量缺失不填 0，预占、待核对、预算拒绝均有提示。展开后可同时区分调用中断与待核对、失败与预占已释放，并查看首字节时间和总耗时。企业池余额不足及企业、部门、员工月额度不足会给出对应原因和处理建议。模型桥仅转发本地白名单内的提示，其他错误不透传响应正文。
+
+**2026-12-18 验收**　[预加载桥回归](../../apps/desktop/electron/preload-saas-account.test.ts)、[桌面账单回归](../../apps/desktop/src/app/settings/saas-billing.test.tsx)和[服务端专项](../api/tests/test_model_calls.py)覆盖真实桥接入口、双空间汇总、迟到响应、失败重试、并发与撤权。隔离 Electron 实测先在甲企业销售部发送请求，再切换个人空间新建对话。两次均由本机 Gateway 调用 `read_file` 读回独立随机标记，测试模型仅在收到正确工具结果后给出相应回复。每个空间本次各 3 次调用，435 Token，实扣 0.0006 积分。分别对照界面任务号、调用数、账本金额、预占标识和余额。使用合成账号、真实 PostgreSQL 和本机兼容模型，不产生外部模型费用。本用例预置测试登录态，浏览器授权与旧 Profile 归属沿用 M04 验收。
+
+**启动与路由回归**　与类型检查并行运行时，曾有一次本机 Gateway 冷启动超时，渲染层报告错误。保留原超时和页面错误断言，单独复跑真实 Electron 在 194.55 秒内通过。尚未定位该次超时的根因。另用仓库测试入口回归 Gateway 按任务读取模型、辅助模型凭据选择、子 Agent 路由和异步委派，4 个文件共 32 项通过。子 Agent 和异步委派验证的是路由行为，逐笔计费实测范围为上面的两次桌面对话。
+
+```bash
+HERMES_TEST_WORKERS=1 bash scripts/run_tests.sh tests/gateway/test_saas_models.py tests/agent/subagents/test_delegation_route_fields.py tests/agent/subagents/test_async_delegation_worker_routing.py tests/agent/test_auxiliary_client_custom_credential_order.py
+```
+
+**复跑**　先用 [start-desktop.cmd](../../start-desktop.cmd) 启动开发版，保证 5174 的渲染服务和最新 Electron 构建可用。脚本尊重显式 `HERMES_GIT_BASH_PATH`，否则按 PATH 中 Git for Windows 的安装位置找 Bash。从仓库根目录执行下列命令，使用 [API 测试库](../api/README.md#测试与收尾)。`SAAS_TEST_ELECTRON` 和 `SAAS_AGENT_PYTHON` 需指向本机 Electron 与 Agent 解释器。仅设置测试数据库时，跨运行时用例默认跳过。
+
+```powershell
+$env:SAAS_AGENT_PYTHON = 'D:\Anaconda_envs\envs\Digital-Employee\python.exe'
+$env:SAAS_TEST_ELECTRON = Join-Path $env:LOCALAPPDATA 'Digital-Employee-dev\toolchain\electron-verified\electron.exe'
+if (-not $env:HERMES_GIT_BASH_PATH) {
+    $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
+    $env:HERMES_GIT_BASH_PATH = Join-Path $gitRoot 'bin\bash.exe'
+}
+uv run --directory saas/api --locked --env-file .env python -m pytest -q -s tests/test_desktop_billing.py
+```
+
+[跨进程测试](../api/tests/test_desktop_billing.py)在临时目录初始化测试账号，密钥仅由 Electron 安全存储落盘。[桌面脚本](../../apps/desktop/scripts/test-saas-billing.mjs)通过界面选择空间、发送消息、展开账单。测试结束后仅校验与停止该临时目录对应的 Gateway。实际调用数随辅助请求变化，验收以逐笔核对为准。
 
 - M16 已将真实推理接入服务端费率、积分预占与按实际 Token 结算，失败结果不明确时保留待核对预占。桌面端在 M17 展示余额、当前空间、逐次实际用量和扣费状态，并跟随新会话绑定的任务付款方；不能从个人空间界面推断或代付企业模型调用。
 - 通过 [Provider 注册入口](../../plugins/model-providers/README.md) 接入平台模型，本地 Gateway 负责调用，Electron 提供当前账号下使用云端能力所需的授权。渲染层显示模型目录、当前空间和用量。每次模型请求有独立标识，同一任务汇总多个请求。

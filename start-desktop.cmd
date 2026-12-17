@@ -13,6 +13,11 @@ set "HERMES_HOME=%DE_DEV%\tenant-dev-home"
 set "HERMES_DESKTOP_USER_DATA_DIR=%DE_DEV%\tenant-dev-electron"
 set "ELECTRON_OVERRIDE_DIST_PATH=%DE_TOOLS%\electron-verified"
 
+rem Git for Windows may be installed outside Program Files with only cmd\ on PATH.
+if not defined HERMES_GIT_BASH_PATH for %%G in (git.exe) do (
+    if not "%%~$PATH:G"=="" if exist "%%~dp$PATH:G..\bin\bash.exe" set "HERMES_GIT_BASH_PATH=%%~dp$PATH:G..\bin\bash.exe"
+)
+
 rem Keep an explicit service origin intact. The managed development instance
 rem uses a separate account directory so 8010 logins and profiles stay intact.
 if not defined HERMES_SAAS_ORIGIN if exist "saas\api\.env.local" (
