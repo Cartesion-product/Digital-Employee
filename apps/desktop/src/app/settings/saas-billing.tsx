@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { saasAccountController } from '@/store/saas-account'
 
-import type { SaaSBillingOverview, SaaSModelCallUsage } from '../../../electron/saas-account-types'
+import type { SaaSBillingOverview, SaaSModelCallUsage, SaaSSpaceSnapshot } from '../../../electron/saas-account-types'
 
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
 interface LoadState {
@@ -83,6 +83,54 @@ function callsByTask(calls: SaaSModelCallUsage[]) {
     tasks.set(call.task_id, list)
   }
   return [...tasks.entries()]
+}
+
+function BillingNotices({
+  snapshot,
+  state,
+  refreshWorkspace,
+  retry
+}: {
+  snapshot: SaaSSpaceSnapshot | null | undefined
+  state: LoadState
+  refreshWorkspace: () => void
+  retry: () => void
+}) {
+  return (
+    <>
+      {snapshot?.issue && (
+        <p className="text-sm text-muted-foreground" role="status">
+          空间状态已变化，请重新选择工作空间后查看账单。
+        </p>
+      )}
+      {state.error === 'workspace' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          <span>当前工作空间已变化，请刷新后查看账单。</span>
+          <Button onClick={refreshWorkspace} size="inline" variant="textStrong">
+            刷新工作空间
+          </Button>
+        </div>
+      )}
+      {!snapshot && (
+        <p className="text-sm text-muted-foreground" role="status">
+          正在读取工作空间余额…
+        </p>
+      )}
+      {state.error === 'unavailable' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          <span>余额暂时无法读取，请检查账号连接后重试。</span>
+          <Button onClick={retry} size="inline" variant="textStrong">
+            重试
+          </Button>
+        </div>
+      )}
+      {state.loading && snapshot && (
+        <p className="text-sm text-muted-foreground" role="status">
+          正在读取积分和近期模型调用…
+        </p>
+      )}
+    </>
+  )
 }
 
 export function SaaSBillingSettings({ controller }: { controller: Controller }) {
@@ -166,37 +214,12 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
         </Button>
       </div>
 
-      {snapshot?.issue && (
-        <p className="text-sm text-muted-foreground" role="status">
-          空间状态已变化，请重新选择工作空间后查看账单。
-        </p>
-      )}
-      {state.error === 'workspace' && (
-        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
-          <span>当前工作空间已变化，请刷新后查看账单。</span>
-          <Button onClick={() => void refreshWorkspace()} size="inline" variant="textStrong">
-            刷新工作空间
-          </Button>
-        </div>
-      )}
-      {!snapshot && (
-        <p className="text-sm text-muted-foreground" role="status">
-          正在读取工作空间余额…
-        </p>
-      )}
-      {state.error === 'unavailable' && (
-        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
-          <span>余额暂时无法读取，请检查账号连接后重试。</span>
-          <Button onClick={() => setReloadKey(value => value + 1)} size="inline" variant="textStrong">
-            重试
-          </Button>
-        </div>
-      )}
-      {state.loading && snapshot && (
-        <p className="text-sm text-muted-foreground" role="status">
-          正在读取积分和近期模型调用…
-        </p>
-      )}
+      <BillingNotices
+        refreshWorkspace={() => void refreshWorkspace()}
+        retry={() => setReloadKey(value => value + 1)}
+        snapshot={snapshot}
+        state={state}
+      />
 
       {balance && (
         <div className="grid gap-2 sm:grid-cols-3">

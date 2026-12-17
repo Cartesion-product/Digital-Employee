@@ -207,6 +207,64 @@ function session(): Promise<SaaSSession> {
   return refresh
 }
 
+function billingSession(
+  initial: SaaSSession,
+  saved: ReturnType<typeof readTokens>,
+  bootKey: string | null | undefined,
+  isPending: boolean,
+  isSigningOut: boolean,
+  isRestarting: boolean
+) {
+  const account = initial.account
+  if (
+    !bootKey ||
+    !account ||
+    initial.offline ||
+    initial.workspace !== 'ready' ||
+    !saved ||
+    saved.account?.id !== account.id ||
+    isPending ||
+    isSigningOut ||
+    isRestarting
+  ) {
+    return null
+  }
+  return { account, tokens: saved.tokens }
+}
+
+function billingSnapshotMatches(
+  snapshot: SaaSSpaceSnapshot,
+  account: SaaSAccount,
+  generation: number,
+  currentGeneration: number
+) {
+  return (
+    snapshot.context.user_id === account.id &&
+    snapshot.context.personal_workspace_id === account.personal_workspace_id &&
+    !snapshot.issue &&
+    generation === currentGeneration
+  )
+}
+
+function billingSessionMatches(
+  current: SaaSSession,
+  accountId: string,
+  generation: number,
+  currentGeneration: number,
+  isPending: boolean,
+  isSigningOut: boolean,
+  isRestarting: boolean
+) {
+  return (
+    generation === currentGeneration &&
+    current.account?.id === accountId &&
+    current.workspace === 'ready' &&
+    !isPending &&
+    !isSigningOut &&
+    !isRestarting
+  )
+}
+
 let pending: AbortController | undefined
 async function signIn(): Promise<SaaSAccount> {
   if (pending || signingOut) {
@@ -492,33 +550,25 @@ export function registerSaaSAccount(
 
   async function billing(): Promise<SaaSBillingOverview> {
     const initial = await session()
-    const saved = readTokens()
-    if (
-      !workspaceStorage?.bootKey ||
-      !initial.account ||
-      initial.offline ||
-      initial.workspace !== 'ready' ||
-      !saved ||
-      saved.account?.id !== initial.account.id ||
-      pending ||
-      signingOut ||
+    const access = billingSession(
+      initial,
+      readTokens(),
+      workspaceStorage?.bootKey,
+      Boolean(pending),
+      Boolean(signingOut),
       restarting
-    ) {
+    )
+    if (!access) {
       throw new Error('saas_account_unavailable')
     }
     const generation = spaceGeneration
     const snapshot = await spaceController().read()
-    if (
-      snapshot.context.user_id !== initial.account.id ||
-      snapshot.context.personal_workspace_id !== initial.account.personal_workspace_id ||
-      snapshot.issue ||
-      generation !== spaceGeneration
-    ) {
+    if (!billingSnapshotMatches(snapshot, access.account, generation, spaceGeneration)) {
       throw new Error('saas_account_unavailable')
     }
     const tenant = snapshot.selection.kind === 'enterprise' ? snapshot.selection.tenant_id : undefined
     const suffix = tenant ? '?tenant_id=' + encodeURIComponent(tenant) : ''
-    const headers = bearer(saved.tokens)
+    const headers = bearer(access.tokens)
     const [balance, entries, calls] = await Promise.all([
       request<SaaSBillingOverview['balance']>('/api/v1/credits/balance' + suffix, { headers }),
       request<SaaSBillingOverview['entries']>('/api/v1/credits/entries' + suffix + (suffix ? '&' : '?') + 'limit=10', {
@@ -530,16 +580,19 @@ export function registerSaaSAccount(
     ])
     const current = await session()
     if (
-      generation !== spaceGeneration ||
-      current.account?.id !== initial.account.id ||
-      current.workspace !== 'ready' ||
-      pending ||
-      signingOut ||
-      restarting
+      !billingSessionMatches(
+        current,
+        access.account.id,
+        generation,
+        spaceGeneration,
+        Boolean(pending),
+        Boolean(signingOut),
+        restarting
+      )
     ) {
       throw new Error('saas_account_unavailable')
     }
-    return { userId: initial.account.id, tenantId: tenant ?? null, balance, entries, calls }
+    return { userId: access.account.id, tenantId: tenant ?? null, balance, entries, calls }
   }
 
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i

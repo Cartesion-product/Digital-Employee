@@ -32,10 +32,15 @@ from pathlib import Path
 from gateway.status import get_running_pid_identity_strict
 from hermes_cli.gateway import stop_profile_gateway
 from hermes_constants import get_hermes_home
+from time import monotonic, sleep
 import sys
 home = Path(sys.argv[1]).resolve()
 assert get_hermes_home().resolve() == home
 identity = get_running_pid_identity_strict(home / "gateway.pid")
+deadline = monotonic() + 30
+while identity is None and monotonic() < deadline:
+    sleep(0.5)
+    identity = get_running_pid_identity_strict(home / "gateway.pid")
 if identity:
     stop_profile_gateway(expected_pid=identity[0])
     assert get_running_pid_identity_strict(home / "gateway.pid") is None
