@@ -32,6 +32,7 @@ ICONS = {
     "tenants": "M3 21h18M5 21V4h10v17M15 9h4v12M9 8h2m-2 4h2m-2 4h2",
     "users": "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 3 0 7m1 4q5 1 5 6",
     "calls": "M2 12h5l3-9 4 18 3-9h5",
+    "products": "M4 7h16l-1.5 13h-13zM8 7a4 4 0 0 1 8 0M9 12h.01M15 12h.01",
     "quota": "M4 6h16M4 12h10M4 18h6m7-5 2 2 4-5",
     "audit": "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
     "departments": "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4",
@@ -42,7 +43,7 @@ ICONS = {
     "plus": "M5 12h14M12 5v14",
 }
 OPS = {"tenants": ("企业管理", "tenants"), "users": ("账号管理", "users"), "models": ("模型管理", "models"),
-       "calls": ("模型调用", "calls"), "audit": ("运营审计", "audit")}
+       "calls": ("模型调用", "calls"), "products": ("套餐与积分包", "products"), "audit": ("运营审计", "audit")}
 ENTERPRISE = {
     "departments": ("部门管理", "departments"),
     "members": ("成员管理", "users"),
@@ -138,7 +139,7 @@ def shell(
             "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
             "计费管理": ("limits",),
         }
-        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "audit")}
+        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "products", "audit")}
     )
     if status == 403:
         root = "/account"

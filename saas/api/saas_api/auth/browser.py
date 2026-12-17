@@ -25,7 +25,8 @@ from .service import AuthService
 BROWSER_COOKIE = "hermes_browser"
 SESSION_COOKIE = "hermes_web"
 LOGIN_DESTINATIONS = {
-    "ops": "/ops/tenants", "models": "/ops/models", "new_model": "/ops/models/new", "calls": "/ops/calls",
+    "ops": "/ops/tenants", "models": "/ops/models", "new_model": "/ops/models/new",
+    "calls": "/ops/calls", "products": "/ops/products",
 }
 DESKTOP_FORM_ERRORS = {
     "account_disabled": "此账号已停用，请联系平台运营人员。",

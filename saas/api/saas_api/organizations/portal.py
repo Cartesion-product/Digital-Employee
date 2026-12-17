@@ -53,6 +53,11 @@ AUDIT_LABELS = {
     "model.renamed": "修改模型名称",
     "model.configured": "更新模型配置",
     "model.call_viewed": "查看模型调用原文",
+    "product.created": "创建商品草稿",
+    "product.draft_updated": "编辑商品草稿",
+    "product.revised": "创建商品新版本",
+    "product.published": "发布商品版本",
+    "product.disabled": "下架商品版本",
 }
 OPERATION_ERRORS = {
     "invalid_request": "请核对企业名称与管理员邮箱。",
