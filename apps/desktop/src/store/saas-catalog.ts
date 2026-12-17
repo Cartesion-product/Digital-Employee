@@ -4,6 +4,7 @@ import { atom } from 'nanostores'
 import type {
   SaaSAccountBridge,
   SaaSCatalogResponse,
+  SaaSConnectorAction,
   SaaSReleasePreview,
   SaaSUpdateResolution,
   SaaSUpdateResult
@@ -12,6 +13,8 @@ import type {
 interface CatalogState {
   page: SaaSCatalogResponse | null
   loading: boolean
+  awaitingAuthorization?: boolean
+  connectorBusy?: boolean
   error?: string
   queue: string[]
   failures: Record<string, string>
@@ -85,7 +88,7 @@ async function connectAssistant(profile: string): Promise<boolean> {
 }
 
 export function createCatalogStore(
-  bridge: Pick<SaaSAccountBridge, 'catalog' | 'installRelease' | 'updateRelease' | 'rollbackRelease'>,
+  bridge: Pick<SaaSAccountBridge, 'catalog' | 'installRelease' | 'updateRelease' | 'rollbackRelease' | 'connectorAction'>,
   activate = connectAssistant
 ) {
   const state = atom<CatalogState>(empty())
@@ -111,7 +114,34 @@ export function createCatalogStore(
       state.set({ ...state.get(), page: { ...next, items }, loading: false })
     } catch {
       if (revision === generation) {
-        state.set({ ...state.get(), loading: false, error: '暂时无法读取部门助手，请检查网络和企业权限。' })
+        state.set({ ...state.get(), loading: false, error: '无法读取部门助手，请检查网络或企业权限。离职后本地文件保留，可切换至个人空间。' })
+      }
+    }
+  }
+
+  async function connectorAction(input: SaaSConnectorAction) {
+    const { page, queue, loading, connectorBusy } = state.get()
+    if (loading || connectorBusy || queue.length ||
+        !page?.items.some(row => row.id === input.release && row.connectors.some(c => c.id === input.connector))) {
+      return
+    }
+    const revision = generation
+    state.set({ ...state.get(), connectorBusy: true, awaitingAuthorization: false, error: undefined })
+    try {
+      if (!bridge.connectorAction) {throw new Error('Connector actions unavailable')}
+      await bridge.connectorAction(input)
+      if (revision !== generation) {return}
+      state.set({ ...state.get(), connectorBusy: false, awaitingAuthorization: input.action === 'authorize' })
+      if (input.action === 'revoke') {await read()}
+    } catch {
+      if (revision === generation) {
+        state.set({
+          ...state.get(),
+          connectorBusy: false,
+          error: input.action === 'authorize'
+            ? '未能打开授权页，请检查账号和企业权限后重试。'
+            : '撤销未完成，请刷新目录确认授权状态。'
+        })
       }
     }
   }
@@ -255,5 +285,5 @@ export function createCatalogStore(
       return
     }
   }
-  return { state, reset, read, install, update, rollback, ready }
+  return { state, reset, read, install, update, rollback, ready, connectorAction }
 }

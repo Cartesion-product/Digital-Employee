@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -18,24 +18,52 @@ function fail(response: ServerResponse, status: number) {
     return
   }
   response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify({ error: { message: 'Zeroth AI model request unavailable' } }))
+  response.end(JSON.stringify({ error: { message: 'Zeroth AI request unavailable' } }))
 }
 
 // The gateway gets a loopback-only capability. Neither account nor provider
 // credentials are handed to a profile, the renderer, or an agent tool.
-export function startModelBridge(scope: string, origin: string, authorize: () => Promise<string>, tenant: () => string | undefined) {
+async function readBody(request: IncomingMessage, limit: number) {
+  const parts: Buffer[] = []
+  let bytes = 0
+  for await (const part of request) {
+    bytes += part.length
+    if (bytes > limit) {return}
+    parts.push(part)
+  }
+  return Buffer.concat(parts)
+}
+
+export function startModelBridge(
+  scope: string,
+  origin: string,
+  authorize: () => Promise<string>,
+  tenant: () => string | undefined,
+  connector?: (path: string) => Promise<{ route: string; authorization: string }>
+) {
+  const mcpTicket = randomBytes(32).toString('hex')
   const ticket = randomBytes(32).toString('hex')
   const file = path.join(scope, 'saas-model.json')
   const server = createServer(async (request, response) => {
     const abort = new AbortController()
     response.on('close', () => abort.abort())
     try {
-      if (request.headers.origin || request.headers.authorization !== 'Bearer ' + ticket) {
+      const mcpPath = request.url?.startsWith('/mcp/') ? request.url : undefined
+      if (request.headers.origin || request.headers.authorization !== 'Bearer ' + (mcpPath ? mcpTicket : ticket)) {
         return fail(response, 403)
       }
       let route: string
       let body: Buffer | undefined
-      if (request.method === 'GET' && request.url === '/models') {
+      let authorization: string | undefined
+      if (mcpPath) {
+        if (!connector || request.method !== 'POST') {return fail(response, 405)}
+        body = await readBody(request, 2 * 1024 * 1024)
+        if (!body) {return fail(response, 413)}
+        const target = await connector(mcpPath).catch(() => null)
+        if (!target) {return fail(response, 403)}
+        route = target.route
+        authorization = target.authorization
+      } else if (request.method === 'GET' && request.url === '/models') {
         const id = tenant()
         route = id ? '/api/v1/models?tenant_id=' + encodeURIComponent(id) : '/api/v1/models'
       } else {
@@ -50,17 +78,11 @@ export function startModelBridge(scope: string, origin: string, authorize: () =>
           route = '/api/v1/models?task_id=' + record.taskId
         } else {
           route = '/api/v1/tasks/' + record.taskId + '/chat/completions'
-          const parts: Buffer[] = []
-          let bytes = 0
-          for await (const part of request) {
-            bytes += part.length
-            if (bytes > 16 * 1024 * 1024) {return fail(response, 413)}
-            parts.push(part)
-          }
-          body = Buffer.concat(parts)
+          body = await readBody(request, 16 * 1024 * 1024)
+          if (!body) {return fail(response, 413)}
         }
       }
-      const authorization = await authorize()
+      authorization ??= await authorize()
       const result = await fetch(origin + route, {
         method: request.method,
         body: body ? new Uint8Array(body) : undefined,
@@ -68,6 +90,11 @@ export function startModelBridge(scope: string, origin: string, authorize: () =>
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180_000)]),
         redirect: 'error'
       })
+      if (mcpPath && result.status === 202) {
+        await result.body?.cancel()
+        response.writeHead(202)
+        return response.end()
+      }
       if (!result.ok || !result.body) {
         await result.body?.cancel()
         return fail(response, result.status)
@@ -83,7 +110,7 @@ export function startModelBridge(scope: string, origin: string, authorize: () =>
   server.listen(0, '127.0.0.1', () => {
     const address = server.address()
     if (address && typeof address !== 'string') {
-      writeSecretFileAtomic(file, JSON.stringify({ port: address.port, ticket }))
+      writeSecretFileAtomic(file, JSON.stringify({ port: address.port, ticket, mcpTicket: connector ? mcpTicket : undefined }))
     }
   })
   server.unref()

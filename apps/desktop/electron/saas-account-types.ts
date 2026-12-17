@@ -83,10 +83,23 @@ export interface SaaSCatalogItem {
   created_at: string
 }
 
+export interface SaaSConnectorAction {
+  action: 'authorize' | 'revoke'
+  release: string
+  connector: string
+}
+
 export interface SaaSReleasePreview extends SaaSCatalogItem {
   manifest_sha256: string
   skills: string[]
-  connectors: { name: string; tools: string[]; authorization: string }[]
+  connectors: {
+    id: string
+    name: string
+    tools: string[]
+    authorization: string
+    state?: 'authorized' | 'required' | 'expired' | 'revoked' | 'unavailable' | 'unknown'
+    expires_at?: string | null
+  }[]
   profile?: string
   installedModel?: string
   installedVersion?: number
@@ -150,6 +163,7 @@ export interface SaaSAccountBridge {
   installRelease?: (request: SaaSInstallRequest) => Promise<SaaSInstallResult>
   updateRelease?: (request: SaaSUpdateRequest) => Promise<SaaSUpdateResult>
   rollbackRelease?: (request: { profile: string; release_id?: string }) => Promise<SaaSUpdateResult>
+  connectorAction?: (input: SaaSConnectorAction) => Promise<void>
   startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
   bindTask?: (input: SaaSSessionTask) => Promise<void>
   openJoin: () => Promise<void>

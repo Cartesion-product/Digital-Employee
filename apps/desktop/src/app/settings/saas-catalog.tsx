@@ -16,6 +16,7 @@ import { canInstall, type createCatalogStore, releaseProblem, replacementModel }
 
 import type {
   SaaSCatalogResponse,
+  SaaSConnectorAction,
   SaaSReleasePreview,
   SaaSUpdateConflict,
   SaaSUpdateResolution
@@ -28,14 +29,14 @@ interface CatalogProps {
 }
 
 export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps) {
-  const { page, loading, error, queue, failures } = useStore(catalog.state)
+  const { page, loading, error, queue, failures, awaitingAuthorization, connectorBusy } = useStore(catalog.state)
   const [selected, setSelected] = useState<string[]>([])
   const [choices, setChoices] = useState<Record<string, string>>({})
   const [conflicts, setConflicts] = useState<Record<string, SaaSUpdateConflict[]>>({})
   const [resolutions, setResolutions] = useState<Record<string, Record<string, SaaSUpdateResolution>>>({})
   const [opening, setOpening] = useState<string>()
   const [unavailable, setUnavailable] = useState<string>()
-  const busy = loading || !!queue.length || !!opening
+  const busy = loading || !!queue.length || !!opening || !!connectorBusy
   useEffect(() => {
     void catalog.read()
   }, [catalog])
@@ -111,6 +112,13 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
     }
   }
 
+  useEffect(() => {
+    if (!awaitingAuthorization) {return}
+    const refreshStatus = () => void catalog.read()
+    window.addEventListener('focus', refreshStatus)
+    return () => window.removeEventListener('focus', refreshStatus)
+  }, [awaitingAuthorization, catalog])
+
   return (
     <section aria-label="企业助手目录" className="mt-6 min-w-0 space-y-3 border-t pt-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -127,6 +135,11 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
           安装已选{batch.length ? ' (' + batch.length + ')' : ''}
         </Button>
       </div>
+      {awaitingAuthorization && (
+        <p className="text-sm text-muted-foreground" role="status">
+          请在浏览器完成授权，返回后会自动刷新。已打开的助手可新建会话加载工具。
+        </p>
+      )}
       {error && (
         <p className="text-sm text-destructive" role="alert">
           {error}
@@ -163,6 +176,7 @@ export function EnterpriseCatalog({ catalog, department, onClose }: CatalogProps
                 hasUpdate={item.updateAvailable === true && !!currentProfile}
                 item={item}
                 key={item.id}
+                onAuthorize={catalog.connectorAction}
                 onChat={chat}
                 onChoice={value => {
                   setChoices(current => ({ ...current, [item.id]: value }))
@@ -221,6 +235,7 @@ interface CatalogItemProps {
   resolved: boolean
   unavailable?: string
   onChat: (profile: string) => Promise<void>
+  onAuthorize: (input: SaaSConnectorAction) => Promise<void>
   onChoice: (choice: string) => void
   onInstall: () => void
   onResolution: (path: string, value: SaaSUpdateResolution) => void
@@ -238,6 +253,7 @@ function CatalogItem({
   hasUpdate,
   item,
   onChat,
+  onAuthorize,
   onChoice,
   onInstall,
   onResolution,
@@ -278,7 +294,7 @@ function CatalogItem({
         queue={queue}
         resolved={resolved}
       />
-      <ReleaseDetails busy={busy} choice={choice} item={item} onChoice={onChoice} page={page} />
+      <ReleaseDetails busy={busy} choice={choice} item={item} onAuthorize={onAuthorize} onChoice={onChoice} page={page} />
       {hasUpdate && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
           <IconDownload size={14} />
@@ -498,9 +514,10 @@ interface ReleaseDetailsProps {
   busy: boolean
   choice: string
   onChoice: (choice: string) => void
+  onAuthorize: (input: SaaSConnectorAction) => Promise<void>
 }
 
-function ReleaseDetails({ item, page, busy, choice, onChoice }: ReleaseDetailsProps) {
+function ReleaseDetails({ item, page, busy, choice, onAuthorize, onChoice }: ReleaseDetailsProps) {
   const model = item.installedModel || item.model_preference || page.default
   const restricted = !page.models.includes(model)
   return (
@@ -520,17 +537,15 @@ function ReleaseDetails({ item, page, busy, choice, onChoice }: ReleaseDetailsPr
         </span>
       </div>
       {!!item.skills.length && <p className="text-xs leading-relaxed">技能　{item.skills.join('、')}</p>}
-      {item.connectors.map((connector, index) => (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs" key={index}>
-          {connector.name} · {connector.authorization === 'employee' ? '员工授权' : '企业代理'}
-          {connector.tools.map(tool => (
-            <code className="rounded bg-muted px-1.5 py-0.5" key={tool}>
-              {tool}
-            </code>
-          ))}
-        </div>
+      {item.connectors.map(connector => (
+        <ConnectorRow
+          busy={busy}
+          connector={connector}
+          key={connector.id}
+          onAction={onAuthorize}
+          release={item.id}
+        />
       ))}
-      {!!item.connectors.length && <p className="text-xs text-muted-foreground">远程工具暂未启用</p>}
 
       {!page.models.length ? (
         <p className="text-xs text-destructive">暂无可用模型，请联系企业管理员。</p>
@@ -601,4 +616,70 @@ function ConflictList({ conflicts, resolutions, disabled, onResolution }: Confli
 
 function shortHash(value: string | null) {
   return value ? value.slice(0, 8) : '不存在'
+}
+
+interface ConnectorRowProps {
+  connector: SaaSReleasePreview['connectors'][number]
+  release: string
+  busy: boolean
+  onAction: (input: SaaSConnectorAction) => Promise<void>
+}
+
+const connectorStates = {
+  authorized: '已授权',
+  expired: '授权已过期',
+  revoked: '授权已撤销',
+  required: '待授权',
+  unavailable: '等待企业管理员配置',
+  unknown: '状态读取失败，请刷新'
+}
+
+function ConnectorRow({ connector, release, busy, onAction }: ConnectorRowProps) {
+  const [confirm, setConfirm] = useState(false)
+  const state = connector.state ?? 'unknown'
+  const employee = connector.authorization === 'employee'
+  const ready = state === 'authorized'
+  const invoke = (action: SaaSConnectorAction['action']) => {
+    setConfirm(false)
+    void onAction({ action, release, connector: connector.id })
+  }
+  return (
+    <div className="space-y-2 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <IconShieldCheck className="text-muted-foreground" size={15} />
+        <span className="font-medium">{connector.name}</span>
+        <span className="text-muted-foreground">{employee ? '员工授权' : '企业代理'}</span>
+        <span className={ready ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}>
+          {connectorStates[state]}
+        </span>
+        {ready && connector.expires_at && (
+          <span className="text-muted-foreground">{new Date(connector.expires_at).toLocaleDateString()} 到期</span>
+        )}
+        {employee && !confirm && state !== 'unknown' && (
+          <Button
+            className="ml-auto"
+            disabled={busy}
+            onClick={() => ready ? setConfirm(true) : invoke('authorize')}
+            size="sm"
+            variant={ready ? 'ghost' : 'outline'}
+          >
+            {ready ? '撤销授权' : state === 'required' ? '去授权' : '重新授权'}
+            {!ready && <IconArrowUpRight size={13} />}
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {connector.tools.map(tool => (
+          <code className="break-all rounded bg-muted px-1.5 py-0.5" key={tool}>{tool}</code>
+        ))}
+      </div>
+      {confirm && ready && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-auto">本企业内使用此连接的所有助手都将失去你的授权。</span>
+          <Button disabled={busy} onClick={() => setConfirm(false)} size="sm" variant="ghost">取消</Button>
+          <Button disabled={busy} onClick={() => invoke('revoke')} size="sm" variant="destructive">确认撤销</Button>
+        </div>
+      )}
+    </div>
+  )
 }

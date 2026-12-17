@@ -4,15 +4,18 @@ from html import escape
 from secrets import compare_digest, token_urlsafe
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie
+from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, field, form, page
 from ..auth.service import AuthService
 from ..errors import ApiError
 from .console import ENTERPRISE, shell
+from .connector_auth import (
+    ConnectorAuthorization, ConnectorScope, ProxyCredential, authorization_url, authorize, resolve, set_proxy,
+)
 from .definitions import Kind
 from .enterprise import ENTERPRISE_ERRORS, enterprise_problem
 from .release_views import confirmation
@@ -45,6 +48,17 @@ async def submitted(request, kind, action):
             raise ApiError(403, "invalid_browser_request", "请重新打开表单。")
         try:
             revision = int(str(data.get("revision")))
+            if action in {"proxy", "authorize"} and kind == "connectors":
+                credential = data.get("credential")
+                if not isinstance(credential, str) or not 1 <= len(credential) <= 8192:
+                    raise ApiError(422, "invalid_request", "请输入连接凭据。")
+                if action == "authorize":
+                    return revision, None, {
+                        "scope": ConnectorScope(**{k: data.get(k) for k in ConnectorScope.model_fields}),
+                        "version_id": UUID(str(data.get("version_id"))),
+                        "credential": credential,
+                    }
+                return revision, None, {"credential": credential}
             if action != "save":
                 return revision, None, None
             key = str(UUID(str(data.get("key"))))
@@ -121,6 +135,42 @@ def resource_portal(auth: AuthService):
         except ApiError as exc:
             return problem(tenant_id, kind, exc)
 
+    @router.get("/{resource_id}/authorize")
+    def connector_authorize_page(request: Request, tenant_id: UUID, resource_id: UUID, kind: Kind,
+                                 scope: ConnectorScope = Depends(), done: bool = False):
+        csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
+        try:
+            if kind != "connectors":
+                raise ApiError(404, "connector_not_found", "找不到此连接。")
+            actor = account(request)
+            with auth.sessions() as db:
+                result = resolve(db, tenant_id, actor.id, resource_id, scope).status(scope)
+            if result.authorization != "employee":
+                raise ApiError(409, "proxy_managed", "此连接由企业管理员配置。")
+            if done and result.authorized:
+                return page("授权完成", '<p role="status">授权已完成。请返回桌面，打开新会话使用企业工具。</p>')
+            fields = "".join(field(k, "", "hidden", str(v)) for k, v in {
+                **scope.model_dump(), "version_id": result.version_id, "revision": result.revision,
+            }.items())
+            content = (
+                f'<p>{escape(actor.email)} · {escape(result.name)}</p>'
+                f'<p>此助手可用工具　{escape("、".join(result.tools))}</p>'
+                '<p>凭据只会加密保存在 Zeroth AI 服务端，不会写入企业助手 Profile。'
+                '授权有效期 30 天，适用于本企业内获准使用同一连接的助手，可随时在桌面撤销。</p>'
+            )
+            content += form(f"/enterprise/{tenant_id}/connectors/{resource_id}/authorize", csrf,
+                            fields + field("credential", "客户系统访问令牌", "password", autocomplete="new-password"),
+                            "更新授权" if result.authorized else "保存并授权")
+            response = page("连接授权", content)
+            browser_cookie(response, request, csrf)
+            return response
+        except ApiError as exc:
+            if exc.status == 401:
+                target = f"connector.{tenant_id}.{resource_id}.{scope.membership_id}.{scope.department_id}.{scope.release_id}"
+                return RedirectResponse("/account/login?next=" + target, status_code=303, headers=HEADERS)
+            return page("连接不可用", '<p>请确认登录账号、企业和助手权限，然后返回桌面重新打开授权页。</p>'
+                        '<a href="/account">查看当前账号</a>', exc.status)
+
     def execute(request, tenant_id, kind, resource_id, action, data):
         revision, key, values = data
         actor = account(request)
@@ -136,14 +186,37 @@ def resource_portal(auth: AuthService):
                              tenant_id=tenant_id, tenant_name=library.tenant.name, email=actor.email)
         else:
             with auth.sessions.begin() as db:
-                library = Library(db, tenant_id, actor.id, request.state.request_id)
-                if action == "disable":
-                    library.disable(kind, resource_id, revision)
-                elif action == "save":
-                    resource_id = library.save(kind, values, key, resource_id, revision)["id"]
+                if action == "authorize" and kind == "connectors":
+                    authorize(
+                        db,
+                        tenant_id,
+                        actor.id,
+                        resource_id,
+                        values["scope"],
+                        ConnectorAuthorization(version_id=values["version_id"], credential=values["credential"]),
+                        request.state.request_id,
+                    )
                 else:
-                    raise ApiError(404, "invalid_action", "操作不存在。")
-        return RedirectResponse(f"/enterprise/{tenant_id}/{kind}/{resource_id}", status_code=303, headers=HEADERS)
+                    library = Library(db, tenant_id, actor.id, request.state.request_id)
+                    if action == "disable":
+                        library.disable(kind, resource_id, revision)
+                    elif action == "proxy" and kind == "connectors":
+                        set_proxy(
+                            db,
+                            tenant_id,
+                            actor.id,
+                            resource_id,
+                            ProxyCredential(revision=revision, credential=values["credential"]),
+                            request.state.request_id,
+                        )
+                    elif action == "save":
+                        resource_id = library.save(kind, values, key, resource_id, revision)["id"]
+                    else:
+                        raise ApiError(404, "invalid_action", "操作不存在。")
+        target = f"/enterprise/{tenant_id}/{kind}/{resource_id}"
+        if action == "authorize":
+            target = authorization_url(tenant_id, resource_id, values["scope"]) + "&done=1"
+        return RedirectResponse(target, status_code=303, headers=HEADERS)
 
     @router.post("")
     @router.post("/{resource_id}")
@@ -153,6 +226,9 @@ def resource_portal(auth: AuthService):
             data = await submitted(request, kind, action)
             return await run_in_threadpool(execute, request, tenant_id, kind, resource_id, action, data)
         except ApiError as exc:
+            if action == "authorize":
+                message = exc.message if exc.status in (409, 422) else "本次授权未生效，请返回桌面重新打开授权页。"
+                return page("授权未完成", f'<p role="alert">{escape(message)}</p>', exc.status)
             return problem(tenant_id, kind, exc)
 
     return router

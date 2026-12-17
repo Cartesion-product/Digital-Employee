@@ -7,6 +7,7 @@ import type {
   SaaSUpdateRequest,
   SaaSUpdateResult
 } from './saas-account-types'
+import { connectorPath } from './saas-connector'
 import {
   canonicalReleaseManifest,
   digest,
@@ -72,7 +73,7 @@ function preview(
       previousVersion: exact?.receipt.history?.[0]?.version,
       previousReleaseId: exact?.receipt.history?.[0]?.release_id,
       skills: manifest.skills.map(skill => skill.name + ' · ' + skill.version),
-      connectors: manifest.connectors.map(({ name, authorization, tools }) => ({ name, authorization, tools }))
+      connectors: manifest.connectors.map(({ id, name, authorization, tools }) => ({ id, name, authorization, tools }))
     }
   } catch (error) {
     return {
@@ -83,6 +84,28 @@ function preview(
       error: error instanceof Error && error.message.startsWith('release_') ? error.message : 'release_manifest_invalid'
     }
   }
+}
+
+type Connector = SaaSReleasePreview['connectors'][number]
+type Status = Pick<Connector, 'state' | 'expires_at'> & { connector_id: string }
+
+// Only query verified release references. A live status can never replace signed tool lists.
+async function loadStatuses(items: SaaSReleasePreview[], scope: ReleaseScope, get: Access['get']) {
+  const rows = items.flatMap(item => item.connectors.map(connector => ({ release: item.id, connector })))
+  async function worker() {
+    for (let row = rows.pop(); row; row = rows.pop()) {
+      const { release, connector } = row
+      try {
+        const live = await get<Status>(connectorPath(scope, release, connector.id, 'status'))
+        if (live.connector_id !== connector.id) {throw new Error('Invalid connector')}
+        connector.state = live.state ?? 'unknown'
+        connector.expires_at = live.expires_at
+      } catch {
+        connector.state = 'unknown'
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker))
 }
 
 export function createReleaseCatalog(access: () => Promise<Access>, clientVersion = '0.0.0') {
@@ -101,9 +124,12 @@ export function createReleaseCatalog(access: () => Promise<Access>, clientVersio
       get<Models>(routes.models)
     ])
     guard()
+    const items = page.items.map(row => preview(row, keys, scope, clientVersion))
+    await loadStatuses(items, scope, get)
+    guard()
     return {
       ...models,
-      items: page.items.map(row => preview(row, keys, scope, clientVersion)),
+      items,
       next_cursor: page.next_cursor
     }
   }

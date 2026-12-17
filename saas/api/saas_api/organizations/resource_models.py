@@ -3,7 +3,10 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, LargeBinary,
+    String, UniqueConstraint, Uuid, func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -76,3 +79,43 @@ class ReleaseDepartment(Base):
     tenant_id: Mapped[UUID]
     release_id: Mapped[UUID] = mapped_column(primary_key=True)
     department_id: Mapped[UUID] = mapped_column(primary_key=True)
+
+
+class ConnectorGrant(Base):
+    __tablename__ = "connector_grants"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "membership_id", "connector_id"),
+        Index("ix_connector_grants_member", "tenant_id", "membership_id", "state"),
+        CheckConstraint(
+            "state IN ('pending','active','expired','revoked')", name="ck_connector_grant_state"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    membership_id: Mapped[UUID] = mapped_column(ForeignKey("memberships.id"), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    connector_id: Mapped[UUID] = mapped_column(ForeignKey("enterprise_resources.id"), nullable=False)
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("resource_versions.id"), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    token_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    revoke_reason: Mapped[str | None] = mapped_column(String(64))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConnectorProxyCredential(Base):
+    __tablename__ = "connector_proxy_credentials"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "connector_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    connector_id: Mapped[UUID] = mapped_column(ForeignKey("enterprise_resources.id"), nullable=False)
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("resource_versions.id"), nullable=False)
+    secret_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

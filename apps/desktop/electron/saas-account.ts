@@ -8,10 +8,11 @@ import { app, ipcMain, safeStorage, shell } from 'electron'
 import { writeSecretFileAtomic } from './hardening'
 import { generatePkcePair, generateState, NativeLoginCancelledError, parseLoopbackCallback } from './native-oauth'
 import type {
-  SaaSAccount, SaaSAccountContext, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
+  SaaSAccount, SaaSAccountContext, SaaSConnectorAction, SaaSSession, SaaSSessionTask, SaaSSpaceSelection, SaaSSpaceSnapshot,
   SaaSStartedTask, SaaSTaskOwner
 } from './saas-account-types'
 import { createReleaseCatalog } from './saas-catalog'
+import { installedConnectorPath, runConnectorAction } from './saas-connector'
 import { startModelBridge, taskKey } from './saas-model'
 import { createSaaSSpaceController, createSaaSSpaceStorage, selectionFrom } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
@@ -341,6 +342,12 @@ export function registerSaaSAccount(
     }, () => {
       const selection = createSaaSSpaceStorage(workspaceStorage.scope).read()
       return selection.kind === 'enterprise' ? selection.tenant_id : undefined
+    }, async path => {
+      const api = await releaseAccess()
+      const route = installedConnectorPath(api.scope, path)
+      if (!route) {throw new Error('release_scope_changed')}
+      api.guard()
+      return { route, authorization: api.authorization }
     })
   }
 
@@ -397,7 +404,7 @@ export function registerSaaSAccount(
   }
 
   let spaceGeneration = 0
-  const releases = createReleaseCatalog(async () => {
+  async function releaseAccess() {
     const generation = spaceGeneration
     const snapshot = await spaceController().read()
     const { selection, context } = snapshot
@@ -418,10 +425,12 @@ export function registerSaaSAccount(
       scope: { ...selection, user_id: context.user_id, prefix: enterpriseProfilePrefix(context.user_id, selection),
         hermesHome: workspaceStorage.hermesHome },
       guard,
+      authorization: headers.Authorization,
       get: <T>(route: string) => request<T>(route, { headers }),
       download: (route: string) => requestResponse(route, { headers }, 30_000)
     }
-  }, app.getVersion())
+  }
+  const releases = createReleaseCatalog(releaseAccess, app.getVersion())
 
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
@@ -550,6 +559,18 @@ export function registerSaaSAccount(
     installRelease: releases.install,
     updateRelease: releases.update,
     rollbackRelease: releases.rollback,
+    connectorAction: async (value: unknown) => {
+      const input = value as SaaSConnectorAction
+      const api = await releaseAccess()
+      await runConnectorAction(
+        api.scope,
+        input,
+        api.authorization,
+        async route => { await shell.openExternal(new URL(route, origin()).toString()) },
+        async (route, headers) => request(route, { method: 'POST', headers })
+      )
+      api.guard()
+    },
     startTask,
     bindTask,
     openJoin: async () => {

@@ -25,6 +25,15 @@ LABELS = {"active": "正常", "suspended": "已停用"}
 INVITATION_LABELS = {"pending": "待接受", "accepted": "已接受", "revoked": "已撤销", "expired": "已过期"}
 DELIVERY_LABELS = {"pending": "待发送", "sent": "已发送", "failed": "发送失败"}
 AUDIT_LABELS = {
+    "connector.authorized": "员工授权连接",
+    "connector.proxy_configured": "配置企业代理",
+    "connector.revoked": "员工撤销连接授权",
+    "connector.membership_revoked": "成员变更撤销连接授权",
+    "connector.upstream_denied": "客户系统拒绝授权",
+    "connector.called": "调用企业工具",
+    "connector.tools_listed": "读取企业工具",
+    "connector.failed": "企业工具调用失败",
+    "connector.denied": "企业连接访问被拒",
     "platform.operator_initialized": "初始化运营账号",
     "tenant.created": "开通企业",
     "tenant.suspended": "停用企业",

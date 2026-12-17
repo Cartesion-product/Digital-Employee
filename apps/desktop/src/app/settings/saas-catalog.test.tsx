@@ -23,7 +23,7 @@ function agent(id: string, model: string | null = null): SaaSReleasePreview {
     bytes: 777,
     created_at: '',
     skills: ['客户复盘 · 1'],
-    connectors: [{ name: '客户服务', tools: ['customer.read'], authorization: 'employee' }]
+    connectors: [{ id: 'crm', state: 'required', name: '客户服务', tools: ['customer.read'], authorization: 'employee' }]
   }
 }
 
@@ -34,6 +34,7 @@ function page(items: SaaSReleasePreview[], next_cursor: string | null = null): S
 function fixture() {
   const bridge = {
     catalog: vi.fn().mockResolvedValue(page([agent('跟进'), agent('复盘', 'retired')])),
+    connectorAction: vi.fn().mockResolvedValue(undefined),
     installRelease: vi.fn().mockResolvedValue({ profile: 'copy', model: 'allowed', existing: false })
   }
   const activate = vi.fn().mockResolvedValue(true)
@@ -47,7 +48,7 @@ it('requires a permitted replacement, keeps batch results separate and retries o
   const first = within(await screen.findByRole('article', { name: '跟进 v1' }))
   const second = within(screen.getByRole('article', { name: '复盘 v1' }))
   expect(first.getByText('customer.read')).toBeTruthy()
-  expect(first.getByText('远程工具暂未启用')).toBeTruthy()
+  expect(first.getByRole('button', { name: '去授权' })).toBeTruthy()
   expect(second.getByRole<HTMLInputElement>('checkbox').disabled).toBe(true)
   fireEvent.change(second.getByRole('combobox'), { target: { value: 'allowed' } })
   fireEvent.click(first.getByRole('checkbox'))
@@ -195,4 +196,39 @@ it('shows a v2 update, keeps the profile untouched for unresolved conflicts, and
     profile: 'copy',
     resolutions: { 'SOUL.md': 'local' }
   })
+})
+
+it('refreshes on return from authorization and confirms revocation across assistants', async () => {
+  const app = fixture()
+  const item = agent('跟进')
+  item.connectors[0].state = 'expired'
+  app.catalog.mockResolvedValue(page([item]))
+  render(<EnterpriseCatalog catalog={app.store} department="销售部" />)
+  fireEvent.click(await screen.findByRole('button', { name: '重新授权' }))
+  await screen.findByText(/请在浏览器完成授权/)
+  expect(app.connectorAction).toHaveBeenCalledWith({ action: 'authorize', release: '跟进', connector: 'crm' })
+  item.connectors[0].state = 'authorized'
+  fireEvent.focus(window)
+  await screen.findByText('已授权')
+  expect(screen.queryByText(/远程工具暂未启用/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '撤销授权' }))
+  expect(app.connectorAction).toHaveBeenCalledTimes(1)
+  item.connectors[0].state = 'revoked'
+  fireEvent.click(screen.getByRole('button', { name: '确认撤销' }))
+  await screen.findByText('授权已撤销')
+  expect(app.connectorAction).toHaveBeenLastCalledWith({ action: 'revoke', release: '跟进', connector: 'crm' })
+  app.connectorAction.mockRejectedValueOnce(new Error('private error'))
+  fireEvent.click(screen.getByRole('button', { name: '重新授权' }))
+  expect((await screen.findByRole('alert')).textContent).toMatch(/未能打开授权页/)
+})
+
+it('leaves enterprise proxy credentials to the administrator', async () => {
+  const app = fixture()
+  const item = agent('跟进')
+  item.connectors[0].authorization = 'proxy'
+  item.connectors[0].state = 'unavailable'
+  app.catalog.mockResolvedValue(page([item]))
+  render(<EnterpriseCatalog catalog={app.store} department="销售部" />)
+  await screen.findByText('等待企业管理员配置')
+  expect(screen.queryByRole('button', { name: /授权/ })).toBeNull()
 })

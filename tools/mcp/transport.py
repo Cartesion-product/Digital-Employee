@@ -23,6 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 from hermes_constants import get_hermes_home
+from tools.mcp.enterprise import managed_endpoint, managed_servers
 from utils import atomic_write_text, normalize_proxy_url
 from agent.deadline import clamp_timeout
 from agent.proxy_bypass import is_loopback_host, should_bypass_proxy
@@ -194,6 +195,9 @@ def _live_endpoint(server_name: str) -> Optional[tuple[str, dict]]:
 def _http_endpoint(server_name: str, config: dict) -> tuple[str, dict]:
     """URL + configured headers, overlaid by a ``server_json`` live endpoint's URL and bearer."""
     url, headers = config["url"], dict(config.get("headers") or {})
+    managed = managed_endpoint(server_name, config)
+    if managed:
+        return managed
     live = _live_endpoint(server_name)
     if live is not None:
         url, live_headers = live
@@ -1519,6 +1523,8 @@ def _load_mcp_config() -> dict[str, dict]:
             pass
         safe_servers: dict[str, dict] = {}
         servers = servers if isinstance(servers, dict) else {}
+        for name, config in managed_servers().items():
+            servers.setdefault(name, config)
         kept = _filter_suspicious_mcp_servers({name: _interpolate_env_vars(cfg) for name, cfg in servers.items()})
         for name, interpolated in kept.items():
             if isinstance(interpolated, dict):

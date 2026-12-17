@@ -35,6 +35,18 @@ DESKTOP_FORM_ERRORS = {
 }
 
 
+def login_destination(target: str) -> str:
+    # Construct only a fixed same-origin destination from five UUIDs.
+    if target.startswith("connector."):
+        try:
+            tenant, connector, member, department, release = map(UUID, target.split(".")[1:])
+        except ValueError:
+            return "/account"
+        return (f"/enterprise/{tenant}/connectors/{connector}/authorize?"
+                f"membership_id={member}&department_id={department}&release_id={release}")
+    return LOGIN_DESTINATIONS.get(target, "/account")
+
+
 def field(name: str, label: str, kind: str = "text", value: str = "", autocomplete: str = "") -> str:
     hidden = kind == "hidden"
     hint = {"email": "请输入邮箱地址", "password": "请输入密码"}.get(kind)
@@ -253,10 +265,10 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
 
     def login_form(request: Request, target: str, address: str = "", error: ApiError | None = None):
         csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
-        destination = field("next", "", "hidden", target) if target in LOGIN_DESTINATIONS else ""
+        destination = field("next", "", "hidden", target) if login_destination(target) != "/account" else ""
         inputs = field("email", "邮箱", "email", address[:320], "email") + password + destination
         response = sign_in(
-            "登录平台运营" if destination else "登录", "/account/login", csrf, inputs,
+            "登录平台运营" if target in LOGIN_DESTINATIONS else "登录", "/account/login", csrf, inputs,
             '<a href="/account/recover">忘记密码</a><span>还没有账号？ <a href="/account/register">注册账号</a></span>',
             error=error,
         )
@@ -319,7 +331,7 @@ def browser_routes(auth: AuthService, desktop: DesktopFlow) -> APIRouter:
                 credentials = parsed(Credentials, values)
                 login_limit(auth, request, credentials.email)
                 tokens = auth.login(credentials, client="web")
-                destination = LOGIN_DESTINATIONS.get(values.get("next"), "/account")
+                destination = login_destination(values.get("next", ""))
                 response = RedirectResponse(destination, status_code=303, headers=HEADERS)
                 response.set_cookie(SESSION_COOKIE, tokens.access_token, httponly=True,
                                     secure=request.url.scheme == "https", samesite="lax", max_age=900)

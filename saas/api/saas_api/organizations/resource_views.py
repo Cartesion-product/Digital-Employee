@@ -8,6 +8,7 @@ from sqlalchemy import select
 from ..auth.browser import field, form
 from ..catalog import choices
 from .console import ENTERPRISE, badge, empty, icon
+from .connector_auth import admin_overview
 from .model_portal import hidden
 from .models import Department
 from .portal import more
@@ -152,7 +153,21 @@ def history(library, row, current, path, csrf):
             state = "历史定义"
         auth = "员工需另行授权" if current.definition["authorization"] == "employee" else "企业受控代理"
         checked = f" · {row.checked_at:%Y-%m-%d %H:%M} UTC" if row.checked_at and current.revision == row.revision else ""
-        info = f'<p>定义已保存 · {state}{checked} · {auth}</p>'
+        overview = admin_overview(library.db, library.tenant.id, library.actor, row.id)
+        if overview["authorization"] == "proxy":
+            grants = " · 代理已配置" if overview["proxy_configured"] else " · 待管理员配置"
+        else:
+            counts = overview["grant_counts"]
+            grants = (f' · 在职员工授权 {counts["authorized"]} · 待授权 {counts["required"]} · '
+                      f'已过期 {counts["expired"]} · 已撤销 {counts["revoked"]}')
+        info = f'<p>定义已保存 · {state}{checked} · {auth}{grants}</p>'
+        if row.active and overview["authorization"] == "proxy" and current.revision == row.revision:
+            proxy_label = "更新企业代理凭据" if overview["proxy_configured"] else "配置企业代理凭据"
+            buttons += form(
+                root + "/proxy", csrf,
+                action + field("credential", "企业代理凭据", "password", autocomplete="new-password"),
+                proxy_label,
+            )
     links = "".join(
         f'<a href="{root}?version_id={v.id}">{escape(v.version)} · {v.created_at:%Y-%m-%d %H:%M} UTC</a>'
         for v in library.history(row)

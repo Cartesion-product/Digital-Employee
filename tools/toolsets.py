@@ -815,11 +815,14 @@ def enabled_mcp_server_names(config: dict) -> set[str]:
     the opt-in."""
     from tools.mcp.models import mcp_server_enabled
 
+    from tools.mcp.enterprise import managed_servers
+
     mcp_servers = (config or {}).get("mcp_servers") or {}
     names = {
         str(name) for name, server_cfg in mcp_servers.items()
         if isinstance(server_cfg, dict) and mcp_server_enabled(server_cfg)
     }
+    names.update(name for name in managed_servers() if name not in mcp_servers)
     try:
         projected = _projected_plugin_toolsets()
         if projected is None:

@@ -12,6 +12,7 @@ from ..errors import ApiError
 from ..models import User
 from .context import tenant_permissions
 from .models import AuditEvent, Department, MemberDepartment, Membership, PlatformRole, Tenant
+from .resource_models import ConnectorGrant
 
 
 class MemberChange(BaseModel):
@@ -146,6 +147,20 @@ def member_view(db: Session, member: Membership) -> MemberView:
     return MemberView(id=member.id, role=member.role, status=member.status, department_ids=list(departments))
 
 
+def revoke_member_connectors(db: Session, member: Membership, actor_id: UUID, actor_role: str,
+                             request_id: str, reason: str) -> None:
+    grants = db.scalars(select(ConnectorGrant).where(
+        ConnectorGrant.membership_id == member.id, ConnectorGrant.state != "revoked"
+    ))
+    for grant in grants:
+        grant.state = "revoked"
+        grant.revoked_at = datetime.now(UTC)
+        grant.token_ciphertext = None
+        grant.revoke_reason = reason
+        audit(db, member.tenant_id, actor_id, actor_role, "connector.membership_revoked",
+              grant.connector_id, request_id, reason=reason)
+
+
 def change_member(
     db: Session,
     tenant_id: UUID,
@@ -165,6 +180,7 @@ def change_member(
         raise ApiError(409, "membership_inactive", "Membership is inactive")
     if body.status == "removed":
         keep_an_admin(db, member)
+        revoke_member_connectors(db, member, actor_id, actor_role, request_id, "membership_removed")
         member.status = "removed"
         member.ended_at = datetime.now(UTC)
         audit(db, tenant_id, actor_id, actor_role, "membership.removed", member.id, request_id)
@@ -173,11 +189,14 @@ def change_member(
         if body.role == "admin" and db.get_one(User, member.user_id, with_for_update=True).disabled_at:
             raise ApiError(409, "invalid_admin_successor", "Choose another active enterprise member")
         keep_an_admin(db, member)
+        revoke_member_connectors(db, member, actor_id, actor_role, request_id, "role_changed")
         member.role = body.role
         audit(db, tenant_id, actor_id, actor_role, "membership.role_changed", member.id, request_id)
     if body.department_ids is not None:
+        previous_departments = member_view(db, member).department_ids
         departments = checked_departments(db, tenant_id, body.department_ids)
-        if departments != member_view(db, member).department_ids:
+        if departments != previous_departments:
+            revoke_member_connectors(db, member, actor_id, actor_role, request_id, "department_changed")
             db.execute(
                 delete(MemberDepartment).where(
                     MemberDepartment.tenant_id == tenant_id,
@@ -200,6 +219,7 @@ def leave(db: Session, tenant_id: UUID, actor_id: UUID, request_id: str) -> Memb
     tenant = get_tenant(db, tenant_id, lock=True)
     membership = require_member(db, tenant, actor_id)
     keep_an_admin(db, membership)
+    revoke_member_connectors(db, membership, actor_id, membership.role, request_id, "membership_left")
     membership.status = "left"
     membership.ended_at = datetime.now(UTC)
     audit(db, tenant_id, actor_id, membership.role, "membership.left", membership.id, request_id)

@@ -658,7 +658,7 @@ function writeReleaseFiles(
   write('auth.json', '{}\n')
   write('.env', '')
   write('.no-bundled-skills', '')
-  // Keep remote tool grants inert until the online authorization step (M13).
+  // Managed MCP servers come from the receipt at runtime. Keep credentials and endpoints out of config.
   write(
     'config.yaml',
     JSON.stringify({
