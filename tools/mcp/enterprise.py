@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 
+from agent.redact import register_vault_redaction_value
 from hermes_constants import get_hermes_home, is_saas_enterprise_home
 
 
@@ -21,7 +22,7 @@ def managed_servers():
     if not is_saas_enterprise_home(home) or home.is_symlink():
         return {}
     try:
-        receipt = json.loads((home / "saas-release.json").read_text(encoding="utf-8"))
+        receipt = json.loads((home / "saas-release.json").read_text(encoding="utf-8-sig"))
         release = receipt["release_id"]
         manifest = receipt["manifest"]
         if (receipt["profile"] != home.name or not _uuid(release) or manifest["release_id"] != release
@@ -54,8 +55,6 @@ def managed_endpoint(name, config):
     server = managed_servers().get(name)
     if not server or server["url"] != config["url"]:
         return None
-    from agent.redact import register_vault_redaction_value
-
     info = json.loads(Path(os.environ["HERMES_SAAS_MODEL_BRIDGE"]).read_text(encoding="utf-8-sig"))
     port, ticket = info["port"], info["mcpTicket"]
     if not isinstance(port, int) or not 1 <= port <= 65535 or not re.fullmatch(r"[a-f0-9]{64}", ticket):

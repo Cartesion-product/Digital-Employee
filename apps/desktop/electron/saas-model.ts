@@ -34,6 +34,115 @@ async function readBody(request: IncomingMessage, limit: number) {
   return Buffer.concat(parts)
 }
 
+type ConnectorTarget = { route: string; authorization: string }
+type ResolvedTarget = { route: string; body?: Buffer; authorization?: string; mcpPath: boolean }
+type BridgeFailure = { status: number }
+type BridgeOptions = {
+  scope: string
+  origin: string
+  authorize: () => Promise<string>
+  tenant: () => string | undefined
+  connector?: (path: string) => Promise<ConnectorTarget>
+  ticket: string
+  mcpTicket: string
+}
+
+async function connectorTarget(
+  request: IncomingMessage,
+  mcpPath: string,
+  connector: BridgeOptions['connector']
+): Promise<ResolvedTarget | BridgeFailure> {
+  if (!connector || request.method !== 'POST') {return { status: 405 }}
+  const body = await readBody(request, 2 * 1024 * 1024)
+  if (!body) {return { status: 413 }}
+  const target = await connector(mcpPath).catch(() => null)
+  if (!target) {return { status: 403 }}
+  return { ...target, body, mcpPath: true }
+}
+
+async function taskTarget(
+  request: IncomingMessage,
+  scope: string,
+  tenant: BridgeOptions['tenant']
+): Promise<ResolvedTarget | BridgeFailure> {
+  if (request.method === 'GET' && request.url === '/models') {
+    const id = tenant()
+    return { route: id ? '/api/v1/models?tenant_id=' + encodeURIComponent(id) : '/api/v1/models', mcpPath: false }
+  }
+  const match = /^\/([a-f0-9]{64})\/(models|chat\/completions)$/.exec(request.url ?? '')
+  if (!match || request.method !== (match[2] === 'models' ? 'GET' : 'POST')) {return { status: 404 }}
+  const record = JSON.parse(readFileSync(path.join(scope, 'saas-tasks', match[1] + '.json'), 'utf8')) as SaaSSessionTask
+  if (!/^[a-f0-9-]{36}$/i.test(record.taskId) ||
+      taskKey(record.connectionId, record.profile, record.sessionId) !== match[1]) {
+    return { status: 403 }
+  }
+  if (match[2] === 'models') {
+    return { route: '/api/v1/models?task_id=' + record.taskId, mcpPath: false }
+  }
+  const body = await readBody(request, 16 * 1024 * 1024)
+  if (!body) {return { status: 413 }}
+  return { route: '/api/v1/tasks/' + record.taskId + '/chat/completions', body, mcpPath: false }
+}
+
+async function resolveTarget(
+  request: IncomingMessage,
+  options: BridgeOptions
+): Promise<ResolvedTarget | BridgeFailure> {
+  const mcpPath = request.url?.startsWith('/mcp/') ? request.url : undefined
+  return mcpPath
+    ? connectorTarget(request, mcpPath, options.connector)
+    : taskTarget(request, options.scope, options.tenant)
+}
+
+function hasBridgeTicket(request: IncomingMessage, mcpPath: string | undefined, options: BridgeOptions) {
+  const ticket = mcpPath ? options.mcpTicket : options.ticket
+  return !request.headers.origin && request.headers.authorization === 'Bearer ' + ticket
+}
+
+async function forwardTarget(
+  request: IncomingMessage,
+  response: ServerResponse,
+  target: ResolvedTarget,
+  options: BridgeOptions,
+  abort: AbortController
+) {
+  const authorization = target.authorization ?? await options.authorize()
+  const result = await fetch(options.origin + target.route, {
+    method: request.method,
+    body: target.body ? new Uint8Array(target.body) : undefined,
+    headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180_000)]),
+    redirect: 'error'
+  })
+  if (target.mcpPath && result.status === 202) {
+    await result.body?.cancel()
+    response.writeHead(202)
+    response.end()
+    return
+  }
+  if (!result.ok || !result.body) {
+    await result.body?.cancel()
+    fail(response, result.status)
+    return
+  }
+  response.writeHead(200, { 'Content-Type': result.headers.get('content-type') ?? 'application/json' })
+  await pipeline(Readable.from(result.body), response)
+}
+
+async function serveBridgeRequest(request: IncomingMessage, response: ServerResponse, options: BridgeOptions) {
+  const abort = new AbortController()
+  response.on('close', () => abort.abort())
+  try {
+    const mcpPath = request.url?.startsWith('/mcp/') ? request.url : undefined
+    if (!hasBridgeTicket(request, mcpPath, options)) {return fail(response, 403)}
+    const target = await resolveTarget(request, options)
+    if ('status' in target) {return fail(response, target.status)}
+    await forwardTarget(request, response, target, options, abort)
+  } catch {
+    fail(response, 503)
+  }
+}
+
 export function startModelBridge(
   scope: string,
   origin: string,
@@ -44,67 +153,8 @@ export function startModelBridge(
   const mcpTicket = randomBytes(32).toString('hex')
   const ticket = randomBytes(32).toString('hex')
   const file = path.join(scope, 'saas-model.json')
-  const server = createServer(async (request, response) => {
-    const abort = new AbortController()
-    response.on('close', () => abort.abort())
-    try {
-      const mcpPath = request.url?.startsWith('/mcp/') ? request.url : undefined
-      if (request.headers.origin || request.headers.authorization !== 'Bearer ' + (mcpPath ? mcpTicket : ticket)) {
-        return fail(response, 403)
-      }
-      let route: string
-      let body: Buffer | undefined
-      let authorization: string | undefined
-      if (mcpPath) {
-        if (!connector || request.method !== 'POST') {return fail(response, 405)}
-        body = await readBody(request, 2 * 1024 * 1024)
-        if (!body) {return fail(response, 413)}
-        const target = await connector(mcpPath).catch(() => null)
-        if (!target) {return fail(response, 403)}
-        route = target.route
-        authorization = target.authorization
-      } else if (request.method === 'GET' && request.url === '/models') {
-        const id = tenant()
-        route = id ? '/api/v1/models?tenant_id=' + encodeURIComponent(id) : '/api/v1/models'
-      } else {
-        const match = /^\/([a-f0-9]{64})\/(models|chat\/completions)$/.exec(request.url ?? '')
-        if (!match || request.method !== (match[2] === 'models' ? 'GET' : 'POST')) {return fail(response, 404)}
-        const record = JSON.parse(readFileSync(path.join(scope, 'saas-tasks', match[1] + '.json'), 'utf8')) as SaaSSessionTask
-        if (!/^[a-f0-9-]{36}$/i.test(record.taskId) ||
-            taskKey(record.connectionId, record.profile, record.sessionId) !== match[1]) {
-          return fail(response, 403)
-        }
-        if (match[2] === 'models') {
-          route = '/api/v1/models?task_id=' + record.taskId
-        } else {
-          route = '/api/v1/tasks/' + record.taskId + '/chat/completions'
-          body = await readBody(request, 16 * 1024 * 1024)
-          if (!body) {return fail(response, 413)}
-        }
-      }
-      authorization ??= await authorize()
-      const result = await fetch(origin + route, {
-        method: request.method,
-        body: body ? new Uint8Array(body) : undefined,
-        headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180_000)]),
-        redirect: 'error'
-      })
-      if (mcpPath && result.status === 202) {
-        await result.body?.cancel()
-        response.writeHead(202)
-        return response.end()
-      }
-      if (!result.ok || !result.body) {
-        await result.body?.cancel()
-        return fail(response, result.status)
-      }
-      response.writeHead(200, { 'Content-Type': result.headers.get('content-type') ?? 'application/json' })
-      await pipeline(Readable.from(result.body), response)
-    } catch {
-      fail(response, 503)
-    }
-  })
+  const options: BridgeOptions = { scope, origin, authorize, tenant, connector, ticket, mcpTicket }
+  const server = createServer((request, response) => serveBridgeRequest(request, response, options))
   mkdirSync(scope, { recursive: true, mode: 0o700 })
   process.env.HERMES_SAAS_MODEL_BRIDGE = file
   server.listen(0, '127.0.0.1', () => {

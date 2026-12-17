@@ -9,6 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
@@ -38,14 +39,15 @@ finally:
 
 
 @pytest.mark.skipif(not AGENT, reason="Set SAAS_AGENT_PYTHON to the desktop Agent interpreter for cross-runtime acceptance")
-def test_desktop_agent_and_open_connection_after_removal(auth_client, organization, crm, tmp_path):
+def test_desktop_agent_and_open_connection_after_removal(auth_client, organization, crm, tmp_path):  # health: allow F811 -- pytest injects the imported fixtures by parameter name
+    assert AGENT is not None
     ctx = setup_connector(auth_client, organization, crm)
     assert post(ctx).json()["authorized"]
     _, accounts, tenant, _, sales, _, member = organization
     outcomes = []
 
     class Model(BaseHTTPRequestHandler):
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: Any) -> None:
             pass
 
         def do_POST(self):
@@ -84,7 +86,11 @@ def test_desktop_agent_and_open_connection_after_removal(auth_client, organizati
         sock.bind(("127.0.0.1", 0))
         config = uvicorn.Config(auth_client.app, lifespan="off", log_level="error")
         server = uvicorn.Server(config)
-        api_thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+
+        def serve_api():
+            server.run(sockets=[sock])  # ty: ignore[no-matching-overload] -- uvicorn supports bound listening sockets at runtime
+
+        api_thread = threading.Thread(target=serve_api, daemon=True)
         api_thread.start()
         threading.Thread(target=model.serve_forever, daemon=True).start()
         env = {k: v for k, v in os.environ.items() if k.upper() in {
