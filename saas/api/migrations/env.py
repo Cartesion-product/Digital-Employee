@@ -5,6 +5,7 @@ from alembic import context
 from saas_api import (
     catalog,
     credits_models,
+    membership_models,
     model_calls,
     order_models,
     product_models,

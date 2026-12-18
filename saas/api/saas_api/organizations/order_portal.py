@@ -1,6 +1,7 @@
 """Account checkout and operator payment history."""
 
 from html import escape
+from datetime import UTC, datetime
 from secrets import token_urlsafe
 from typing import Literal
 from uuid import UUID, uuid4
@@ -23,6 +24,8 @@ from ..auth.browser import (
 from ..auth.service import AuthService
 from ..credits import units_to_points
 from ..errors import ApiError
+from ..fulfillment import cancel_subscription
+from ..membership_models import MembershipCreditCycle, MembershipSubscription
 from ..models import PasswordIdentity
 from ..order_models import PurchaseOrder
 from ..orders import (
@@ -50,6 +53,7 @@ STATES = {
     "cancelled": ("已取消", "inactive"),
 }
 GRANTS = {"none": "未发放", "pending": "待发放", "issued": "已发放", "review": "待核对"}
+MEMBERSHIP_STATES = {"active": "有效", "cancelled": "已关闭续期", "expired": "已到期"}
 
 
 def _path(tenant_id, order_id=None):
@@ -163,10 +167,50 @@ def _history(rows, *, operator=False):
     )
 
 
-def _detail(actor, order, csrf):
+def _membership_panel(subscription, cycle, csrf, tenant_id):
+    if subscription is None:
+        return ""
+    now = datetime.now(UTC)
+    status = subscription.status
+    if status in ("active", "cancelled") and subscription.current_period_end <= now:
+        status = "expired"
+    status_label = MEMBERSHIP_STATES.get(status, "待核对")
+    gift_status = GRANTS.get(cycle.status, "待核对") if cycle else "待核对"
+    gift_points = (
+        format(units_to_points(cycle.gift_units).normalize(), "f") if cycle else "—"
+    )
+    period = cycle.period if cycle else subscription.current_period
+    period_start = cycle.period_start if cycle else subscription.current_period_start
+    period_end = cycle.period_end if cycle else subscription.current_period_end
+    plan_name = subscription.snapshot.get("name", subscription.product_sku)
+    action = ""
+    if status == "active":
+        path = f"/account/memberships/{subscription.id}/cancel"
+        if tenant_id:
+            path += f"?tenant_id={tenant_id}"
+        action = form(path, csrf, "", "关闭会员续期")
+    return (
+        '<section class="membership-summary"><div class="row"><div><span class="quiet">会员状态</span>'
+        f'<h2>{escape(plan_name)}</h2></div><strong>{status_label}</strong></div>'
+        f'<p>第 {period} 期 · {period_start:%Y-%m-%d %H:%M} 至 '
+        f'{period_end:%Y-%m-%d %H:%M} UTC</p>'
+        f'<p>本期赠送 {gift_points} 积分 · {gift_status}</p>'
+        f'{action}<p class="quiet">关闭续期不会缩短当前已付周期。</p></section>'
+    )
+
+
+def _detail(actor, order, csrf, db):
     item = ProductView.model_validate(order.snapshot)
     url = _path(order.tenant_id, order.id)
     actions = f'<a class="button" href="{url}">刷新状态</a>'
+    membership_panel = ""
+    if item.kind == "monthly_membership":
+        cycle = db.scalar(
+            select(MembershipCreditCycle).where(MembershipCreditCycle.order_id == order.id)
+        )
+        subscription = db.get(MembershipSubscription, cycle.subscription_id) if cycle else None
+        if subscription:
+            membership_panel = _membership_panel(subscription, cycle, csrf, order.tenant_id)
     if order.payment_status == "pending" and payment_simulation_enabled():
         for result, label in (("paid", "模拟支付成功"), ("cancelled", "取消支付")):
             post_url = (
@@ -179,6 +223,7 @@ def _detail(actor, order, csrf):
         f'<a href="{_path(order.tenant_id)}">← 返回购买与订单</a>'
         f'<section><div class="row"><h2>{escape(item.name)} · v{item.version}</h2>{badge(*STATES[order.payment_status])}</div>'
         f'<p>{_benefits(item)}</p><p class="quiet">{escape(item.description)}</p>'
+        f'{membership_panel}'
         f'<dl class="order-summary"><div><dt>支付金额</dt><dd>{order.currency} {order.amount:f}</dd></div>'
         f"<div><dt>受益账户</dt><dd>{escape(order.beneficiary)}</dd></div>"
         f"<div><dt>发放状态</dt><dd>{GRANTS[order.fulfillment_status]}</dd></div></dl>"
@@ -207,6 +252,25 @@ def order_portal_routes(auth: AuthService) -> APIRouter:
             with auth.sessions() as db:
                 account_id, name = beneficiary(db, actor, tenant_id)
                 spaces = _choices(read_context(db, actor), tenant_id)
+                subscription = db.scalar(
+                    select(MembershipSubscription)
+                    .where(MembershipSubscription.account_id == account_id)
+                    .order_by(
+                        MembershipSubscription.current_period_end.desc(),
+                        MembershipSubscription.created_at.desc(),
+                    )
+                    .limit(1)
+                )
+                cycle = (
+                    db.scalar(
+                        select(MembershipCreditCycle).where(
+                            MembershipCreditCycle.subscription_id == subscription.id,
+                            MembershipCreditCycle.period == subscription.current_period,
+                        )
+                    )
+                    if subscription
+                    else None
+                )
                 offers = "".join(
                     _offer(p, tenant_id, csrf) for p in db.scalars(catalog(tenant_id))
                 )
@@ -218,6 +282,7 @@ def order_portal_routes(auth: AuthService) -> APIRouter:
                 actor,
                 "购买与订单",
                 spaces
+                + _membership_panel(subscription, cycle, csrf, tenant_id)
                 + f"<section><h2>可选商品</h2>{offers}</section><section><h2>最近订单</h2>{orders}</section>",
                 f"受益账户为 {name}。此处仅供模拟支付，不会产生真实扣款。",
             )
@@ -233,7 +298,7 @@ def order_portal_routes(auth: AuthService) -> APIRouter:
             csrf = request.cookies.get(BROWSER_COOKIE) or token_urlsafe(32)
             with auth.sessions() as db:
                 response = _detail(
-                    actor, owned_order(db, actor, tenant_id, order_id), csrf
+                    actor, owned_order(db, actor, tenant_id, order_id), csrf, db
                 )
             browser_cookie(response, request, csrf)
             return response
@@ -275,6 +340,20 @@ def order_portal_routes(auth: AuthService) -> APIRouter:
         try:
             await posted(request)
             return await run_in_threadpool(settle, request, order_id, tenant_id, result)
+        except ApiError as exc:
+            return _error(exc)
+
+    @router.post("/account/memberships/{subscription_id}/cancel")
+    async def close_membership(request: Request, subscription_id: UUID, tenant_id: UUID | None = None):
+        try:
+            await posted(request)
+            actor = identity(request)
+            with auth.sessions.begin() as db:
+                account_id, _ = beneficiary(db, actor, tenant_id, lock=True)
+                cancel_subscription(db, actor, account_id, subscription_id)
+            return RedirectResponse(
+                _path(tenant_id), status_code=303, headers=HEADERS
+            )
         except ApiError as exc:
             return _error(exc)
 

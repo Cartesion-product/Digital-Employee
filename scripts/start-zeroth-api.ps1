@@ -5,13 +5,25 @@ $origin = 'http://127.0.0.1:8012'
 function Test-ZerothApiReady {
     try {
         $health = Invoke-RestMethod -Uri "$origin/health/ready" -TimeoutSec 3
+        $fulfillment = Invoke-RestMethod -Uri "$origin/health/fulfillment" -TimeoutSec 3
         $schema = Invoke-RestMethod -Uri "$origin/openapi.json" -TimeoutSec 3
-        return ($health.status -eq 'ready' -and $null -ne $schema.paths.'/api/v1/models'.get)
+        return ($health.status -eq 'ready' -and $fulfillment.status -eq 'enabled' -and
+            $null -ne $schema.paths.'/api/v1/models'.get -and
+            $null -ne $schema.paths.'/api/v1/memberships'.get)
     } catch {
         return $false
     }
 }
 if (Test-ZerothApiReady) { exit 0 }
+$env:SAAS_FULFILLMENT_WORKER = '1'
+$existingApi = $false
+try {
+    $existingHealth = Invoke-RestMethod -Uri "$origin/health/ready" -TimeoutSec 3
+    $existingApi = $existingHealth.status -eq 'ready'
+} catch { }
+if ($existingApi) {
+    throw 'The API is running without the membership fulfillment worker. Restart that API process, then run start-desktop.cmd again.'
+}
 $env:SAAS_PUBLIC_ORIGIN = $origin
 $env:SAAS_SMTP_HOST = '127.0.0.1'
 $env:SAAS_SMTP_PORT = '11025'

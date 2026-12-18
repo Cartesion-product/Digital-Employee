@@ -15,6 +15,7 @@ uv sync --locked --python 3.14
 docker compose up -d --wait postgres
 uv run --locked --env-file .env alembic upgrade head
 uv run --locked --env-file .env alembic current
+$env:SAAS_FULFILLMENT_WORKER = '1'
 uv run --locked --env-file .env uvicorn saas_api.app:create_app --factory --host 127.0.0.1 --port 8010 --no-access-log
 ```
 
@@ -109,7 +110,7 @@ uv run --locked --env-file .env python -m pytest -q tests/test_model_calls.py
 
 ## 平台模型与企业资源库
 
-执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0018_purchase_orders`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
+执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0019_membership_fulfillment`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
 
 1. 运营登录后打开「模型管理 → 添加模型」。输入服务商、兼容 OpenAI Chat Completions 的 HTTPS 根地址、API 密钥、平台标识、展示名称和上游模型名，按需调整超时和推理参数。平台标识保存后不变，模型地址与密钥可独立更新。迁移前的百炼模型可继续读取 `SAAS_MODEL_ORIGIN` 与 `SAAS_MODEL_KEY`，填写独立密钥后切换到模型自身的配置。
 2. 保存默认下架。点击「试运行 → 确认试运行」会向已配置的服务商发起一次最多 16 个输出 Token 的请求，可能产生上游费用。返回调用详情后可回到目录上架。只有服务端明确设置 `SAAS_MODEL_LOCAL_ORIGINS` 的本机 HTTP 地址可用于模拟联调。多个完整的 `http://127.0.0.1:端口/路径` 用英文逗号分隔。
@@ -132,9 +133,15 @@ M10 发布功能从迁移 `0012_releases` 开始。部署先将数据库升级�
 
 在忽略的 `.env.local` 中设置独立随机 `SAAS_TEST_PAYMENT_KEY`（至少 32 个字符）和 `SAAS_TEST_PAYMENT_MODE=1`，再运行 `start-desktop.cmd`。不要在桌面前端或浏览器存放该密钥。服务端移除该变量后，测试购买和模拟支付随即关闭。此密钥只用于 HMAC 签名的测试回调，支付模拟不连接真实收单服务也不会扣费。
 
-登录账号通过 `/account/orders` 选购当前空间的已发布商品并恢复历史订单。个人和企业使用同一接口，企业目录、订单及模拟支付均重新校验当前有效的 `tenant.purchase` 管理员权限。运营人员从 `/ops/orders` 按 UUID 对账商品快照、购买人、受益账户和支付流水。只有服务端已验签的成功通知才生成数据库中的待发放事件。实际积分到帐由 M19 接续。
+登录账号通过 `/account/orders` 选购当前空间的已发布商品并恢复历史订单。个人和企业使用同一接口，企业目录、订单及模拟支付均重新校验当前有效的 `tenant.purchase` 管理员权限。运营人员从 `/ops/orders` 按 UUID 对账商品快照、购买人、受益账户、支付流水和发放状态。只有服务端已验签的成功通知才生成数据库中的待发放事件。
+
+M19a 迁移 `0019_membership_fulfillment` 实现订单积分入账和月会员周期。积分包本体与赠分创建独立批次和流水。会员每个付款订单创建一个订阅账期，首期即时发放月赠，后续周期到期排程并按 `(subscription_id, period)` 幂等。`GET /api/v1/memberships` 查询当前个人或获准的企业订阅，`POST /api/v1/memberships/{subscription_id}/cancel` 关闭续期而不缩短已付期限。个人限原购买者操作，企业订阅可由当前有 `tenant.purchase` 权限的管理员管理。退款仍未启用，策略确认前不自动冲正。
+
+本机 `scripts/start-zeroth-api.ps1` 和 `start-desktop.cmd` 通过 `SAAS_FULFILLMENT_WORKER=1` 启用 5 秒轮询的持久履约 worker。`GET /health/fulfillment` 显示 worker 是否已启用。单独运行 API 时也须显式设置该变量。重启后 worker 继续处理数据库内待发放订单。瞬时数据库错误可重试，永久数据错误进入 `review` 待核对状态。
 
 API 单测命令为 `uv run --locked --env-file .env python -m pytest -q tests/test_orders.py tests/test_products.py`。
+
+M19a 专项命令为 `uv run --locked --env-file .env python -m pytest -q tests/test_fulfillment.py tests/test_orders.py tests/test_health.py`。开发环境升级后执行 `uv run --locked --env-file .env alembic current` 和 `uv run --locked --env-file .env alembic check`。
 
 ### 运营商品目录
 

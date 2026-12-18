@@ -1,5 +1,9 @@
 """Application factory and health endpoints."""
 
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from alembic.runtime.migration import MigrationContext
@@ -17,7 +21,9 @@ from .auth.routes import auth_routes
 from .credits import credit_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
+from .fulfillment import process_pending_fulfillment
 from .inference import inference_routes
+from .memberships import membership_routes
 from .order_routes import order_routes
 from .organizations.order_portal import order_portal_routes
 from .organizations.call_portal import call_routes
@@ -35,6 +41,20 @@ from .organizations.resource_portal import resource_portal
 from .organizations.routes import organization_routes
 from .tasks import task_routes
 
+logger = logging.getLogger(__name__)
+
+
+async def _fulfillment_worker(stop: asyncio.Event, session_factory) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(process_pending_fulfillment, session_factory)
+        except Exception:
+            logger.exception("Order fulfillment worker iteration failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=5)
+        except TimeoutError:
+            pass
+
 
 def create_app() -> FastAPI:
     url = database_url()
@@ -43,7 +63,30 @@ def create_app() -> FastAPI:
         str(Path(__file__).resolve().parents[1] / "migrations")
     )
     required_heads = frozenset(migrations.get_heads())
-    app = FastAPI(title="Hermes SaaS API")
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        stop = asyncio.Event()
+        worker = None
+        application.state.fulfillment_worker = None
+        if os.getenv("SAAS_FULFILLMENT_WORKER") == "1":
+            worker = asyncio.create_task(
+                _fulfillment_worker(stop, auth.sessions),
+                name="saas-order-fulfillment",
+            )
+            application.state.fulfillment_worker = worker
+        try:
+            yield
+        finally:
+            if worker is not None:
+                stop.set()
+                try:
+                    await asyncio.wait_for(worker, timeout=15)
+                except TimeoutError:
+                    worker.cancel()
+                    logger.warning("Order fulfillment worker did not stop in time")
+                application.state.fulfillment_worker = None
+
+    app = FastAPI(title="Hermes SaaS API", lifespan=lifespan)
     register_request_handling(app)
     auth = AuthService(database_engine(url))
     desktop = DesktopFlow(auth)
@@ -63,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(call_routes(auth))
     app.include_router(product_portal_routes(auth))
     app.include_router(order_routes(auth))
+    app.include_router(membership_routes(auth))
     app.include_router(access_routes(auth))
     app.include_router(release_portal(auth))
     app.include_router(resource_portal(auth))
@@ -71,6 +115,12 @@ def create_app() -> FastAPI:
     @app.get("/health/live")
     def live() -> dict[str, str]:
         return {"status": "live"}
+
+    @app.get("/health/fulfillment")
+    def fulfillment_health(request: Request) -> dict[str, str]:
+        worker = getattr(request.app.state, "fulfillment_worker", None)
+        state = "enabled" if worker is not None and not worker.done() else "disabled"
+        return {"status": state}
 
     @app.get("/health/ready", response_model=dict[str, str])
     def ready(request: Request) -> dict[str, str] | JSONResponse:
