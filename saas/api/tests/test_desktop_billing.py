@@ -109,7 +109,7 @@ def run_desktop(tmp_path, origin, account, tokens, department):
             ["node", "scripts/test-saas-billing.mjs"], cwd=ROOT / "apps/desktop", env=env,
             input=json.dumps(fixture), capture_output=True, encoding="utf-8", timeout=600, check=False,
         )
-        assert result.returncode == 0, result.stderr[-3500:]
+        assert result.returncode == 0, result.stdout + result.stderr[-3500:]
         return json.loads(result.stdout)
     finally:
         home = scope / "hermes-home"

@@ -8,8 +8,10 @@ from saas_api.catalog import PlatformModel
 from saas_api.fulfillment import process_pending_fulfillment
 from saas_api.model_calls import ModelCall
 from test_fulfillment import _api_login, _paid_order, _product
-from test_model_calls import DATA, configure, provider
+from test_model_calls import DATA, configure
 from test_products import web_login
+
+pytest_plugins = ("test_model_calls",)
 
 
 def test_purchases_recover_and_only_show_current_buyer_and_payer(auth_client, organization, monkeypatch):
@@ -27,17 +29,25 @@ def test_purchases_recover_and_only_show_current_buyer_and_payer(auth_client, or
     assert client.get(url, headers=employee, params=params).status_code == 403
     assert client.get(url, headers=admin, params={"tenant_id": str(other)}).status_code == 404
     personal = _paid_order(client, admin, plan)
+    old_pending = set()
+    for _ in range(51):
+        created = client.post("/api/v1/orders", headers=admin, json={
+            "product_id": str(pack), "tenant_id": str(tenant), "request_key": str(uuid4()),
+        })
+        assert created.status_code == 200
+        old_pending.add(created.json()["id"])
     shared = _paid_order(client, admin, pack, tenant_id=tenant)
     pending = client.get(url, headers=admin, params=params).json()
     assert [item["id"] for item in pending["products"]] == [str(pack)]
-    assert pending["orders"][0]["fulfillment_status"] == "pending"
+    assert next(item for item in pending["orders"] if item["id"] == shared["id"])["fulfillment_status"] == "pending"
+    assert old_pending <= {item["id"] for item in pending["orders"]}
     assert client.get(url, headers=admin, params={"order_id": shared["id"]}).status_code == 404
     assert client.get(url, headers=employee, params={"order_id": personal["id"]}).status_code == 404
     assert process_pending_fulfillment(sessionmaker(engine)) == 2
     for query, order, total in ((params, shared, 1107500), ({}, personal, 3000000)):
         data = client.get(url, headers=admin, params={**query, "order_id": order["id"]}).json()
         assert data["test_payment"] and data["buyer_id"] == accounts["admin"]["id"]
-        assert len(data["orders"]) == 1 and data["orders"][0]["fulfillment_status"] == "issued"
+        assert data["orders"][0]["id"] == order["id"] and data["orders"][0]["fulfillment_status"] == "issued"
         assert sum(lot["remaining_units"] for lot in data["lots"]) == total
         ledger = client.get("/api/v1/credits/entries", params=query, headers=admin).json()
         assert sum(item["amount_units"] for item in ledger["items"]) == total

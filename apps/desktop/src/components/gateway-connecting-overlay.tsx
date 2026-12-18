@@ -20,6 +20,7 @@ import { useWingInk } from '@/lib/wing-breeze/portal-ink'
 import { WingBreeze } from '@/lib/wing-breeze/wing-breeze'
 import { $desktopBoot, type DesktopBootState } from '@/store/boot'
 import { $gatewaySwitching } from '@/store/gateway-switch'
+import { $initialGatewayConnectionEstablished } from '@/store/initial-gateway-connection'
 import { $notifications } from '@/store/notifications'
 import { $decideExit, $introStartExit, $introView } from '@/store/onboarding-intro'
 import { $onboardingDecided } from '@/store/onboarding-presence'
@@ -228,19 +229,12 @@ export function GatewayConnectingOverlay() {
   // Under reduced motion the exit is skipped outright — no dissolve, no fade — so the screen unmounts
   // the instant the gateway opens. E2E screenshots rely on that to avoid catching it mid-fade.
   const [phase, setPhase] = useState<Phase>('live')
-  // Once cold boot has completed once, never resurrect the fullscreen overlay
-  // — soft gateway switches keep the shell and reskeleton the sidebar instead.
-  const coldBootDoneRef = useRef(false)
-
   const bootDone = !boot.running && boot.progress >= 100 && !boot.error
-
-  if (bootDone) {
-    coldBootDoneRef.current = true
-  }
+  const initialConnectionEstablished = useStore($initialGatewayConnectionEstablished)
 
   // A Cloud primary is available asleep or waking: the app start renders the shell at once.
   const cloudPrimary = useIsCloudPrimary()
-  const connecting = !cloudPrimary && isInitialConnect(boot, gatewaySwitching, gatewayState, coldBootDoneRef.current)
+  const connecting = !cloudPrimary && isInitialConnect(boot, gatewaySwitching, gatewayState, initialConnectionEstablished)
 
   // Latches once we've actually shown the overlay, so the brief frame where
   // gatewayState flips to "open" (connecting -> false) before the exit phase

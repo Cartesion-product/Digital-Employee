@@ -9823,7 +9823,7 @@ async function ensureBackend(
   profile,
   opts: { inheritsPrimary?: boolean; passive?: boolean; request?: { method?: string; path?: string } } = {}
 ) {
-  assertSaaSWorkspaceAccess()
+  await assertSaaSWorkspaceAccess()
   const request = primaryBootRequest(profile, primaryProfileKey(), opts.inheritsPrimary)
   const key = request.key
   const passive = Boolean(opts.passive)
@@ -9892,7 +9892,7 @@ async function ensureRegistryBackend(
   managedUpdateCorrelation = '',
   opts: { authHost?: boolean; passive?: boolean } = {}
 ) {
-  assertSaaSWorkspaceAccess()
+  await assertSaaSWorkspaceAccess()
   const passive = Boolean(opts.passive)
   const registry = readDesktopConnectionsRegistry()
   const id = registryDialConnectionId(connectionId, registry.primary)
@@ -11019,7 +11019,7 @@ function latchedBootFailure(): Error | null {
 }
 
 async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
-  assertSaaSWorkspaceAccess()
+  await assertSaaSWorkspaceAccess()
   // Only the single-instance lock holder may reap/spawn/claim the desktop
   // backend. A lock-losing instance must stay inert even if some path reaches
   // here (e.g. the deferred-quit window before `ready`): its reapOrphans()
@@ -13275,7 +13275,7 @@ ipcMain.handle('hermes:connection', withCloudSignInSentinel(withSshGatewayAttach
 })))
 
 async function connectDesktopProfileRoute(route: DesktopProfileRoute, sender?: Electron.WebContents, inherits = false) {
-  assertSaaSWorkspaceAccess()
+  await assertSaaSWorkspaceAccess()
   // Coalesce concurrent renderer dials for one profile scope (#90812): the
   // renderer-side reconnect lock is per-window, so two windows waking at once
   // both land here. The claim key mirrors ensureBackend()'s own profile

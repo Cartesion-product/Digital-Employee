@@ -61,8 +61,40 @@ try {
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  const settings = page.locator('a[href="#/settings?tab=saas-account"]')
+  const reportStartupFailure = async error => {
+    const state = await page
+      .evaluate(() => ({
+        title: document.title,
+        path: location.pathname,
+        readyState: document.readyState,
+        body: document.body?.innerText?.slice(0, 2400) ?? ''
+      }))
+      .catch(cause => ({ evaluationError: String(cause) }))
+    state.body = state.body?.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+    state.pageErrors = errors
+    const screenshot = path.join(root, 'desktop-startup-failure.png')
+    await page.screenshot({ path: screenshot, fullPage: true }).catch(() => undefined)
+    process.stderr.write(`Desktop startup state (${error.message}): ${JSON.stringify({ ...state, screenshot })}\n`)
+  }
+  const settings = page.getByRole('button', { name: /^(Settings|设置)$/ })
+  const accountSettings = page.getByRole('button', { name: /数字员工账号/ })
   const billing = page.getByRole('region', { name: '积分与模型用量' })
+  const openSettings = async () => {
+    try {
+      const bootScene = page.locator('.zeroth-boot-scene')
+      await expect(bootScene).toBeHidden({ timeout: 120_000 })
+      await page.waitForTimeout(1_000)
+      await expect(bootScene).toBeHidden({ timeout: 120_000 })
+      if (await billing.isVisible().catch(() => false)) {
+        return
+      }
+      await settings.click({ timeout: 10_000 })
+      await accountSettings.click({ timeout: 10_000 })
+    } catch (error) {
+      await reportStartupFailure(error)
+      throw error
+    }
+  }
   const purchaseWithinCurrentSpace = async () => {
     await billing.getByRole('button', { name: /^(Select|选购)$/ }).click()
     await expect(billing).toContainText(/Beneficiary|受益账户/)
@@ -70,14 +102,20 @@ try {
     const pay = billing.getByRole('button', { name: /^(Simulate payment|模拟支付)$/ })
     await expect(pay).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^(对话|Chats)$/ }).click()
-    await settings.click()
+    await expect(page.locator('.zeroth-boot-scene')).toBeHidden({ timeout: 120_000 })
+    await openSettings()
     await expect(billing).toContainText(/Awaiting payment|待支付/)
     await billing.getByRole('button', { name: /^(Simulate payment|模拟支付)$/ }).click()
     await expect(billing).toContainText(/Credited|已到账/, { timeout: 90_000 })
   }
-  await expect(settings).toBeVisible({ timeout: 120_000 })
-  await expect(page.locator('.zeroth-boot-scene')).toBeHidden({ timeout: 120_000 })
-  await settings.click()
+  try {
+    await expect(page.locator('.zeroth-boot-scene')).toBeHidden({ timeout: 120_000 })
+    await expect(settings).toBeVisible({ timeout: 120_000 })
+  } catch (error) {
+    await reportStartupFailure(error)
+    throw error
+  }
+  await openSettings()
   await expect(page.getByRole('region', { name: '数字员工账号' })).toContainText(fixture.account.email)
   const shown = {}
   for (const kind of ['enterprise', 'personal']) {
@@ -96,7 +134,7 @@ try {
     await composer.press('Enter')
     await expect(page.getByText('读取完成 ' + kind, { exact: true })).toBeVisible({ timeout: 160_000 })
 
-    await settings.click()
+    await openSettings()
     await expect(billing).toContainText(label)
     await expect(billing).toContainText(/Paid.*Credited|已支付.*已到账/)
     const task = billing.locator('details')

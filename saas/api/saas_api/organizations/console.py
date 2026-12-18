@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from datetime import UTC
+from decimal import Decimal
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -78,7 +79,7 @@ def icon(key: str) -> str:
     )
 
 
-def metrics(*items: tuple[str, str, int]) -> str:
+def metrics(*items: tuple[str, str, int | Decimal]) -> str:
     return (
         '<dl class="metrics">'
         + "".join(

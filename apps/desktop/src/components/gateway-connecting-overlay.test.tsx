@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/en'
 import { $desktopBoot } from '@/store/boot'
 import { $gatewaySwitching } from '@/store/gateway-switch'
+import { $initialGatewayConnectionEstablished } from '@/store/initial-gateway-connection'
 import { $desktopOnboarding } from '@/store/onboarding'
 import { $introView } from '@/store/onboarding-intro'
 import { markOnboardingDecided } from '@/store/onboarding-presence'
@@ -53,6 +54,7 @@ function resetStores() {
     localEndpoint: false,
     freeTierReady: false
   })
+  $initialGatewayConnectionEstablished.set(false)
 }
 
 beforeEach(resetStores)
@@ -78,6 +80,61 @@ const isRecoveryShown = () =>
   )
 
 describe('connecting overlay vs recovery surface', () => {
+  it('does not resurrect the loading overlay after a connected view remounts', async () => {
+    stubReducedMotion(true)
+    markOnboardingDecided()
+    $desktopBoot.set({
+      ...$desktopBoot.get(),
+      phase: 'renderer.boot',
+      progress: 42,
+      running: true,
+      visible: true
+    })
+    setGatewayState('connecting')
+
+    let view!: ReturnType<typeof render>
+    await act(async () => {
+      view = render(
+        <>
+          <GatewayConnectingOverlay />
+          <BootFailureOverlay />
+        </>
+      )
+    })
+    expect(loadingShown()).toBe(true)
+
+    await act(async () => {
+      setGatewayState('open')
+    })
+    expect(loadingShown()).toBe(false)
+
+    await act(async () => {
+      setGatewayState('closed')
+      $desktopBoot.set({
+        ...$desktopBoot.get(),
+        phase: 'renderer.boot.retry',
+        progress: 60,
+        running: true,
+        visible: true
+      })
+    })
+
+    await act(async () => {
+      view.unmount()
+    })
+    await act(async () => {
+      render(
+        <>
+          <GatewayConnectingOverlay />
+          <BootFailureOverlay />
+        </>
+      )
+    })
+
+    expect(loadingShown()).toBe(false)
+    expect(isRecoveryShown()).toBe(false)
+  })
+
   it('post-boot socket drops do not re-cover the app with the initial loading screen', async () => {
     // 1. Initial boot succeeded: gateway opened, boot completed (no error).
     setGatewayState('open')
