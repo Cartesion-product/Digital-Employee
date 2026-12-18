@@ -287,9 +287,17 @@ M23a 在不改变平台目录和桌面权限边界的前提下，使用运营端
 
 本次只证明阿里云 MaaS 的授权配置和协议兼容性，供应商控制台账单尚未核对。邮件服务、正式支付和外部企业 MCP 没有授权沙箱，仍按 M23b 待验证记录处理。模拟上游测试继续保留，用于失败、断流、权限和结算边界回归，不能替代真实供应商证据。
 
+### M23b1 · SMTP relay 认证准备
+
+`RecoveryMail` 支持服务端配置 SMTP AUTH。`SAAS_SMTP_USERNAME` 与 `SAAS_SMTP_PASSWORD` 必须同时提供，且开启 `SAAS_SMTP_STARTTLS=1`。密码使用 `SecretStr`，认证字段不出现在配置对象 repr，投递失败日志不写凭据。凭据从服务端环境或密钥管理器注入，不进入桌面、数据库或邮件正文。本机无认证 Mailpit 仍可通过 `SAAS_SMTP_STARTTLS=0` 使用。
+
+[`test_recovery_mail.py`](../api/tests/test_recovery_mail.py) 创建短期本地证书，并将其作为受信 CA 验证 STARTTLS、AUTH 顺序和实际 SMTP 投递；也验证凭据必须成对设置以及认证 relay 禁止明文传输。该测试证明客户端协议和配置边界，不证明供应商接收、域名认证或收件箱投递。真实 SMTP provider 尚待授权配置并从收件箱验证找回密码与企业邀请。
+
+M23b2 仍需分别获得邮件 relay、支付通知与退款沙箱、客户 MCP 测试端点及授权凭据。已有支付、退款、MCP 的隔离回归可复用，不能作为这些外部服务已联通的证据。
+
 ### M24 · 发布演练、备份恢复与回滚边界
 
-发布参数和迁移顺序集中记录在 [`saas/deploy/release-manifest.json`](../deploy/release-manifest.json)。当前发行头为 `0023_payment_replays`，上一发行头为 `0022_rate_activation`。服务器必须提供 `SAAS_DATABASE_URL`、稳定的 `SAAS_DATA_KEY` 和 `SAAS_RELEASE_KEY`，本机测试支付开关和本地模型地址不进入正式环境。就绪检查仍以 `/health/live`、`/health/ready` 和 `/health/fulfillment` 为准，迁移头不匹配时只允许存活探针返回成功。
+发布参数和迁移顺序集中记录在 [`saas/deploy/release-manifest.json`](../deploy/release-manifest.json)。当前发行头为 `0023_payment_replays`，上一发行头为 `0022_rate_activation`。服务器必须提供 `SAAS_DATABASE_URL`、稳定的 `SAAS_DATA_KEY` 和 `SAAS_RELEASE_KEY`，本机测试支付开关和本地模型地址不进入正式环境。密码恢复 SMTP 属于可选接入，认证凭据必须由服务端注入且在 STARTTLS 后使用。就绪检查仍以 `/health/live`、`/health/ready` 和 `/health/fulfillment` 为准，迁移头不匹配时只允许存活探针返回成功。
 
 [`test_m24_release_rehearsal.py`](../api/tests/test_m24_release_rehearsal.py) 使用隔离 PostgreSQL 实际执行自定义格式 `pg_dump` 与 `pg_restore`。样例库包含已支付订单和履约事件、积分批次与不可变 grant、运行中的 `model_calls`、`reserved` 的模型预占、企业成员及部门、模型费率和已签名的桌面发布归档。恢复后先回退到 `0022_rate_activation`，再升级到 head 并重复执行升级，随后以新的应用实例检查三个健康探针，并将这些业务行与备份前快照逐项比较。
 

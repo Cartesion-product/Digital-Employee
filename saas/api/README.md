@@ -73,6 +73,8 @@ docker compose --profile mail up -d mailpit
 
 邮件可在 http://127.0.0.1:8025 查看。重置凭据有效 30 分钟，仅能使用一次。重置成功会撤销已有登录和未兑换的授权码。部署时请避免在反向代理访问日志中保存重置链接的查询参数。
 
+外部 SMTP relay 通过服务端 `SAAS_SMTP_HOST`、`SAAS_SMTP_PORT`、`SAAS_SMTP_FROM` 和 `SAAS_PUBLIC_ORIGIN` 配置。需要认证的 relay 同时设置 `SAAS_SMTP_USERNAME` 与 `SAAS_SMTP_PASSWORD`，两个值必须成对提供，且必须启用 `SAAS_SMTP_STARTTLS=1`。认证凭据只从服务端环境或密钥管理器读取，`RecoveryMail` 不在 repr 和日志中暴露凭据。无需认证的本机 Mailpit 可继续使用 `SAAS_SMTP_STARTTLS=0`。真实 relay 的凭据、发件域名和投递结果须在获授权的服务商环境验证。
+
 ## 初始化平台运营账号
 
 先迁移数据库并用目标环境的账号页注册一个专用运营账号。在服务端进入 `saas/api` 后执行以下命令，按提示输入该账号口令。账号初始化只允许进行一次，同一账号重跑会返回已有结果。

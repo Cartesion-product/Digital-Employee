@@ -1,6 +1,6 @@
 # Hermes SaaS 开发任务书与会话交接
 
-更新于 2026-12-18 · 基于 `tenant-dev` · 参考《Hermes SaaS 建设架构 V3》
+更新于 2026-12-19 · 基于 `tenant-dev` · 参考《Hermes SaaS 建设架构 V3》
 
 [当前进度](#2-进度与交接记录) · [用户反馈与处理结果](#用户反馈与处理结果) · [验收日志](#验收日志) · [本机启动与验证](#6-验证命令和统一演示数据)
 
@@ -45,7 +45,9 @@
 
 **本轮完成 · 2026-12-18 · M24 发布演练与回滚边界**　新增无密钥发布清单 `saas/deploy/release-manifest.json`，声明当前和上一迁移头、备份恢复顺序、服务器健康探针、桌面启动入口、必需密钥和开发开关。新增 `scripts/run_m24_release_rehearsal.ps1` 与 `saas/api/tests/test_m24_release_rehearsal.py`，在隔离 PostgreSQL 中执行干净迁移、M23 上一迁移回放、`pg_dump` 自定义格式备份、恢复、重复升级和 API 重启健康检查，并逐项比较已支付订单、已发积分、在途模型预占、企业成员部门、模型调用审计和已发布桌面版本。脚本另复跑运营与企业入口及桌面账号、账单、目录和发布 UI 回归。无新增数据库迁移。
 
-**继续进行 · M23b 外部渠道联调**　保留 M23a 的真实模型证据，待配置邮件服务商、支付测试环境和企业 MCP 后逐项验证协议、回调、退款、错误恢复和撤权。缺少授权时只保留隔离模拟记录，不把模拟结果标成真实接入。
+**本轮完成 · 2026-12-19 · M23b1 邮件服务商接入准备**　邮件恢复支持 SMTP AUTH relay，账号与密码必须同时设置，并强制在 STARTTLS 后认证。新增配置成对校验和脱敏的 `SecretStr` 保存；完整证书验证、SMTP AUTH 与邮件投递已通过本地 TLS SMTP 服务测试。更新 `.env.example`、API 运行说明和 M24 发布清单的可选 SMTP 配置。未连接真实邮件服务商，真实发件域名与投递仍待授权验收。
+
+**继续进行 · M23b2 外部渠道真实联调**　邮件需接入获授权的 SMTP relay 并验证收信、重置和邀请；支付需配置商户测试凭据、验签通知与退款沙箱；企业 MCP 需获批客户系统测试端点和凭据。复用当前订单、退款、MCP 实现及隔离回归，不将模拟结果标记为真实接入。
 
 **M21 已完成 · 2026-12-18**　平台运营对账页面、重复支付通知追踪、模型结算差额预览、积分包受控补发和预约费率均已完成。三个新迁移已应用本机开发库，浏览器实测运营补发、账本、人工结算、审计及费率预约。API 全量和专项、迁移与真实 Electron 双空间回归完成。开发页面可通过 [运营对账](http://127.0.0.1:8012/ops/reconciliation) 与 [模型费率](http://127.0.0.1:8012/ops/models) 打开，登录需现有平台运营账号。详见本节 M21 验收日志和相关后端、管理端契约。支付与模型仍为隔离模拟，未连接外部渠道。
 
@@ -160,7 +162,8 @@ M12 已用 `saas-release.json` 里的安装清单比较本地受管文件和新�
 | 2026-12-18 | M22 · 桌面设置收敛与跨端回归 | 产品账号模式隐藏本地模型与 Provider 设置，并将历史深链导向账号页；普通 Hermes 设置不变。新增统一隔离验收脚本 `scripts/run_m22_acceptance.ps1`。无数据库迁移。 | 脚本全量通过：桌面 Vitest `195 passed`，TypeScript 类型检查通过，隔离 PostgreSQL API 与迁移套件 `109 passed in 354.76s`。真实 Electron 个人与企业空间各三次回环模型调用，分别为 435 Token、6 个最小积分单位；Connector Agent 撤权回归包含在全量套件中。脚本不写测试报告或凭据文件。改动已在当前分支提交 `b917184f`。支付、邮件和模型仍使用隔离模拟，真实供应商留待 M23。 |
 | 2026-12-18 | M23a · 阿里云 MaaS 模型真实联调 · 已完成 | 新增 `scripts/run_m23_model_acceptance.ps1`、`saas/api/tests/test_m23_live_provider.py` 和 Electron 流程 `apps/desktop/scripts/test-saas-live-model.mjs`。修复首启账号状态从 IPC 返回后仍停在“正在读取账号”的渲染竞态，并让测试可复用桌面驱动脚本。无数据库迁移。 | 使用 `saas/api/.env.local` 中已获授权的阿里云 MaaS HTTPS 配置，隔离 PostgreSQL 与真实上游执行 `& '.\\scripts\\run_m23_model_acceptance.ps1'`，最近一次 `1 passed in 59.78s`。桌面实际产生 1 次流式和 1 次普通调用，均 HTTP 200、状态 success，分别记录 Token、首字节、总耗时、请求/响应审计；两笔均按预占 ID 与 spend 账本核对，结果已脱敏输出。复跑时发现冷启动遮罩节点尚未挂载就被测试误判为隐藏，已改为等待遮罩挂载后再等待退出。供应商控制台账单未核对，邮件、正式支付和外部企业 MCP 待授权，M23 继续进行。 |
 
-| 2026-12-18 | M24 · 发布演练与回滚边界 · 已完成 | 新增 `saas/deploy/release-manifest.json`、`scripts/run_m24_release_rehearsal.ps1` 和 `saas/api/tests/test_m24_release_rehearsal.py`。无新增迁移。清单固定 `0023_payment_replays` 为当前头、`0022_rate_activation` 为上一发行头，明确 `SAAS_DATA_KEY`、`SAAS_RELEASE_KEY` 等服务密钥与测试开关不得进入正式环境。 | 隔离 PostgreSQL 专项 `2 passed`，实际执行自定义格式 `pg_dump`/`pg_restore`，从当前头回退到 `0022_rate_activation` 后升级到 head 并重复升级，恢复后 `/health/live`、`/health/ready`、`/health/fulfillment` 均符合预期。备份前后核对已支付订单、履约状态、积分发放流水、企业成员部门、已发布版本、运行中的模型调用和 `reserved` 预占。`scripts/run_m24_release_rehearsal.ps1` 另检查 8012 Web 入口与 5174 Desktop 渲染器，并复跑账号、账单、目录和发布 UI。M23b 真实邮件、支付和外部 MCP 仍等待授权沙箱。实现提交 `3c12e5e6`、文档补录提交 `92098a27` 均已推送。 |
+| 2026-12-18 | M24 · 发布演练与回滚边界 · 已完成 | 新增 `saas/deploy/release-manifest.json`、`scripts/run_m24_release_rehearsal.ps1` 和 `saas/api/tests/test_m24_release_rehearsal.py`。无新增迁移。清单固定 `0023_payment_replays` 为当前头、`0022_rate_activation` 为上一发行头，明确 `SAAS_DATA_KEY`、`SAAS_RELEASE_KEY` 等服务密钥与测试开关不得进入正式环境。 | 隔离 PostgreSQL 专项 `2 passed`，实际执行自定义格式 `pg_dump`/`pg_restore`，从当前头回退到 `0022_rate_activation` 后升级到 head 并重复升级，恢复后 `/health/live`、`/health/ready`、`/health/fulfillment` 均符合预期。备份前后核对已支付订单、履约状态、积分发放流水、企业成员部门、已发布版本、运行中的模型调用和 `reserved` 预占。`scripts/run_m24_release_rehearsal.ps1` 另检查 8012 Web 入口与 5174 Desktop 渲染器，并复跑账号、账单、目录和发布 UI。实现提交 `3c12e5e6`、文档补录提交 `92098a27`、交叉链接提交 `4a8f6b11` 均已推送。 |
+| 2026-12-19 | M23b1 · SMTP relay 认证准备 · 已完成 | `saas/api/saas_api/auth/recovery.py` 增加成对 SMTP 用户名/密码配置，仅允许 STARTTLS 后执行 AUTH，密码使用 `SecretStr` 且配置对象隐藏认证字段。更新 `saas/api/.env.example`、`saas/api/README.md` 与发布清单中的可选 SMTP 配置。无迁移。 | `tests/test_recovery_mail.py` 使用本地受信任证书 SMTP relay 实测 TLS、AUTH 和邮件投递，及成对凭据与强制 STARTTLS。邮件、账号恢复、订单、退款、企业 MCP 与 M24 发布清单回归合计 `43 passed, 1 skipped`。跳过项为需要显式启用的真实模型供应商测试。真实邮件服务商、支付与客户 MCP 沙箱尚未授权，M23b2 继续等待接入条件。已提交 `de3ad572`。 |
 
 **2026-12-15 文档复核**　删除 M08b1 后的多余空行，验收日志从仅显示 16 条恢复为 24 条，补齐 M09 任务卡、用户反馈和专项设计入口。复跑[第 6 节](#6-验证命令和统一演示数据)中资源库、模型权限及推理的 6 项测试，全部通过。`alembic current` 为 `0010_resources (head)`，`alembic check` 无差异。
 
@@ -429,9 +432,9 @@ V3 图基于 `60f02fd5`。初版任务书基于 `67d7819c`，M03 开发基线为
 
 #### M23 · 外部供应商联调 · 进行中
 
-**实现**　使用获授权的模型、邮件、支付测试环境和企业测试 MCP。模型子阶段已用阿里云 MaaS 兼容端点完成真实 Electron 流式联调，平台仍按模型目录、任务归属和锁定费率处理每次调用。邮件、支付和 MCP 继续等待对应沙箱授权。针对缺少接入条件的项目保留模拟测试和单独的待验证记录。
+**实现**　使用获授权的模型、邮件、支付测试环境和企业测试 MCP。模型子阶段已用阿里云 MaaS 兼容端点完成真实 Electron 流式联调，平台仍按模型目录、任务归属和锁定费率处理每次调用。M23b1 已使恢复邮件可通过服务端 SMTP AUTH relay 发信，认证只在 STARTTLS 内执行。真实邮件 relay、支付渠道和客户 MCP 继续等待对应凭据及沙箱授权。针对缺少接入条件的项目保留模拟测试和单独的待验证记录。
 
-**验收**　逐个记录供应商、环境、用例、脱敏请求号与结果。M23a 已记录阿里云模型的真实 HTTP 结果、Token、耗时和本地扣费流水，且包含桌面端产生的流式与普通调用。供应商侧账单尚未在控制台核对。邮件、支付和 MCP 的供应商侧用量或回调待获得授权后补记。模拟结果不能替代真实集成记录。正式对外收费按已确认的业务规则与授权执行。
+**验收**　逐个记录供应商、环境、用例、脱敏请求号与结果。M23a 已记录阿里云模型的真实 HTTP 结果、Token、耗时和本地扣费流水，且包含桌面端产生的流式与普通调用。M23b1 本地 TLS SMTP 验证只证明协议和配置准备，不代表邮件送达真实收件箱。供应商侧账单尚未在控制台核对。邮件、支付和 MCP 的供应商侧用量或回调待获得授权后补记。模拟结果不能替代真实集成记录。正式对外收费按已确认的业务规则与授权执行。
 
 #### M24 · 发布演练和回滚
 

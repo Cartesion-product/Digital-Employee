@@ -34,6 +34,21 @@
       "SAAS_MODEL_LOCAL_ORIGINS"
     ]
   },
+  "optional_integrations": {
+    "password_recovery_smtp": {
+      "configuration_variables": [
+        "SAAS_SMTP_HOST",
+        "SAAS_SMTP_PORT",
+        "SAAS_SMTP_FROM",
+        "SAAS_SMTP_STARTTLS",
+        "SAAS_SMTP_USERNAME",
+        "SAAS_SMTP_PASSWORD",
+        "SAAS_PUBLIC_ORIGIN"
+      ],
+      "authentication_requires_starttls": true,
+      "credential_source": "server_environment_or_secret_manager"
+    }
+  },
   "desktop": {
     "start_command": "start-desktop.cmd",
     "renderer_origin": "http://127.0.0.1:5174",

@@ -1,9 +1,11 @@
 """Single-use password recovery via a configured SMTP relay."""
 
+from __future__ import annotations
+
 import logging
 import os
 from ssl import create_default_context
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from secrets import token_urlsafe
@@ -30,12 +32,24 @@ class RecoveryMail:
     sender: str
     origin: str
     starttls: bool
+    username: str | None = field(default=None, repr=False)
+    password: SecretStr | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls) -> RecoveryMail | None:
         host = os.environ.get("SAAS_SMTP_HOST")
+        username = os.environ.get("SAAS_SMTP_USERNAME")
+        password = os.environ.get("SAAS_SMTP_PASSWORD")
+        credentials_configured = username is not None or password is not None
+        if credentials_configured and (not username or not password):
+            raise RuntimeError("Configure both SAAS_SMTP_USERNAME and SAAS_SMTP_PASSWORD.")
+        if credentials_configured and not host:
+            raise RuntimeError("Configure SAAS_SMTP_HOST when SMTP authentication is enabled.")
         if not host:
             return None
+        starttls = os.environ.get("SAAS_SMTP_STARTTLS", "1") == "1"
+        if credentials_configured and not starttls:
+            raise RuntimeError("SMTP AUTH requires STARTTLS.")
         origin = os.environ.get("SAAS_PUBLIC_ORIGIN", "http://127.0.0.1:8010").rstrip("/")
         parsed = urlsplit(origin)
         if (not parsed.hostname or parsed.username or parsed.path or parsed.query or parsed.fragment
@@ -43,7 +57,7 @@ class RecoveryMail:
             raise RuntimeError("Configure SAAS_PUBLIC_ORIGIN with a valid HTTPS origin or local loopback.")
         return cls(host, int(os.environ.get("SAAS_SMTP_PORT", "1025")),
                    os.environ.get("SAAS_SMTP_FROM", "no-reply@example.com"), origin,
-                   os.environ.get("SAAS_SMTP_STARTTLS", "1") == "1")
+                   starttls, username, SecretStr(password) if password is not None else None)
 
     def send(self, recipient: str, token: str, *, desktop_flow: UUID | None = None) -> None:
         link = f"{self.origin}/account/reset?token={token}"
@@ -60,6 +74,8 @@ class RecoveryMail:
         with SMTP(self.host, self.port, timeout=5) as smtp:
             if self.starttls:
                 smtp.starttls(context=create_default_context())
+            if self.username is not None and self.password is not None:
+                smtp.login(self.username, self.password.get_secret_value())
             smtp.send_message(message)
 
 

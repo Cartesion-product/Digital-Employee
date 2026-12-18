@@ -57,6 +57,7 @@ def test_m24_release_manifest_matches_migration_and_runtime_contract():
     assert manifest["previous_release_head"] == "0022_rate_activation"
     assert manifest["desktop"]["model_configuration"] == "server_catalog_only"
     assert "SAAS_DATA_KEY" in manifest["server"]["required_secrets"]
+    assert manifest["optional_integrations"]["password_recovery_smtp"]["authentication_requires_starttls"]
     assert "sk-" not in json.dumps(manifest)
 
 
