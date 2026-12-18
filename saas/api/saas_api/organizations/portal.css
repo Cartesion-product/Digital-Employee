@@ -360,3 +360,24 @@ pre { background: var(--tint) }
   .product-grid { grid-template-columns: minmax(0,1fr); gap: 14px }
   .product-editor button { width: 100% }
 }
+
+.shop-offer {
+  display: grid; align-items: center; gap: 22px;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  border-top: 1px solid var(--line); padding: 18px 0;
+}
+.shop-offer h3 { margin: 4px 0 6px; font-size: 22px }
+.shop-offer strong { font: 400 24px var(--display); font-variant-numeric: tabular-nums }
+.shop-offer .quiet { margin-top: 6px }
+.purchase-history td { vertical-align: top; line-height: 1.6 }
+.purchase-history td:last-child { width: 32% }
+.order-summary dd { font: 400 23px var(--display) }
+@media (max-width: 760px) {
+  .shop-offer { grid-template-columns: minmax(0,1fr) auto; gap: 14px }
+  .shop-offer > div { grid-column: 1 / -1 }
+  .order-summary { grid-template-columns: 1fr }
+  .order-summary > div + div { padding: 0; border: none }
+}
+@container (max-width: 465px) {
+  .purchase-history td:last-child { width: auto }
+}

@@ -2,7 +2,15 @@
 
 from alembic import context
 
-from saas_api import catalog, credits_models, model_calls, product_models, quota_models, task_models
+from saas_api import (
+    catalog,
+    credits_models,
+    model_calls,
+    order_models,
+    product_models,
+    quota_models,
+    task_models,
+)
 from saas_api.auth import browser_models  # Register tables for autogenerate.
 from saas_api.database import database_engine, database_url
 from saas_api.models import Base

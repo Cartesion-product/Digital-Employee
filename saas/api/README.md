@@ -109,7 +109,7 @@ uv run --locked --env-file .env python -m pytest -q tests/test_model_calls.py
 
 ## 平台模型与企业资源库
 
-执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0017_platform_products`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
+执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0018_purchase_orders`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
 
 1. 运营登录后打开「模型管理 → 添加模型」。输入服务商、兼容 OpenAI Chat Completions 的 HTTPS 根地址、API 密钥、平台标识、展示名称和上游模型名，按需调整超时和推理参数。平台标识保存后不变，模型地址与密钥可独立更新。迁移前的百炼模型可继续读取 `SAAS_MODEL_ORIGIN` 与 `SAAS_MODEL_KEY`，填写独立密钥后切换到模型自身的配置。
 2. 保存默认下架。点击「试运行 → 确认试运行」会向已配置的服务商发起一次最多 16 个输出 Token 的请求，可能产生上游费用。返回调用详情后可回到目录上架。只有服务端明确设置 `SAAS_MODEL_LOCAL_ORIGINS` 的本机 HTTP 地址可用于模拟联调。多个完整的 `http://127.0.0.1:端口/路径` 用英文逗号分隔。
@@ -128,6 +128,22 @@ M10 发布功能从迁移 `0012_releases` 开始。部署先将数据库升级�
 
 部署时通过密钥管理服务单独提供 `SAAS_RELEASE_KEY`，值为 32 字节 Ed25519 私钥的标准 Base64 编码，所有实例共享。它与 `SAAS_DATA_KEY` 分开。使用本机数据库且未设置时，首次需要签名密钥会在服务账号目录创建 `~/.zeroth/saas-release.key`，请单独保存。轮换前保留旧的原始公钥，在 `SAAS_RELEASE_PUBLIC_KEYS` 中用空格分隔各个旧公钥的 Base64 值，确保仍需下载的历史版本能验签。密钥缺失或验签失败会中止获取。详见[发布契约](../docs/backend.md#m10-发布契约)。
 
+### 商品、订单和测试支付
+
+在忽略的 `.env.local` 中设置独立随机 `SAAS_TEST_PAYMENT_KEY`（至少 32 个字符）和 `SAAS_TEST_PAYMENT_MODE=1`，再运行 `start-desktop.cmd`。不要在桌面前端或浏览器存放该密钥。服务端移除该变量后，测试购买和模拟支付随即关闭。此密钥只用于 HMAC 签名的测试回调，支付模拟不连接真实收单服务也不会扣费。
+
+登录账号通过 `/account/orders` 选购当前空间的已发布商品并恢复历史订单。个人和企业使用同一接口，企业目录、订单及模拟支付均重新校验当前有效的 `tenant.purchase` 管理员权限。运营人员从 `/ops/orders` 按 UUID 对账商品快照、购买人、受益账户和支付流水。只有服务端已验签的成功通知才生成数据库中的待发放事件。实际积分到帐由 M19 接续。
+
+API 单测命令为 `uv run --locked --env-file .env python -m pytest -q tests/test_orders.py tests/test_products.py`。
+
 ### 运营商品目录
 
 桌面联调入口为[套餐与积分包](http://127.0.0.1:8012/ops/products)。升级数据库后重启本地 API，确认 `/health/ready` 就绪。用运营账号保存草稿，确认价格、积分及适用空间后再发布。修改在售商品会生成新草稿。联调不预置正式商品和价格。隔离验证使用 `uv run --locked --env-file .env python -m pytest -q tests/test_products.py`。
+
+订单开发测试覆盖付款不等于真实收款。与商品目录及账号页不同，测试渠道必须明确配置服务器密钥。全量和权限回归还需执行以下命令：
+
+```powershell
+uv run --locked --env-file .env python -m pytest -q tests/test_orders.py tests/test_products.py tests/test_organizations.py tests/test_credits.py tests/test_platform.py
+uv run --locked --env-file .env alembic current
+uv run --locked --env-file .env alembic check
+```

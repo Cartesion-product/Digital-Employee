@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 from ..auth.schemas import Account
 from .models import Department, MemberDepartment, Membership, PlatformRole, Tenant
 
-PLATFORM_PERMISSIONS = ("platform.audit.read", "platform.models.manage", "platform.tenants.manage", "platform.users.manage")
+PLATFORM_PERMISSIONS = (
+    "platform.audit.read",
+    "platform.models.manage",
+    "platform.tenants.manage",
+    "platform.users.manage",
+)
 MEMBER_PERMISSIONS = ("catalog.read", "model.invoke")
 ADMIN_PERMISSIONS = (
     "tenant.audit.read",
@@ -19,6 +24,7 @@ ADMIN_PERMISSIONS = (
     "tenant.members.manage",
     "tenant.models.manage",
     "tenant.resources.manage",
+    "tenant.purchase",
 )
 
 
@@ -48,7 +54,11 @@ class AccountContext(BaseModel):
 def tenant_permissions(role: str, tenant_status: str) -> tuple[str, ...]:
     if tenant_status != "active" or role not in {"admin", "employee"}:
         return ()
-    return MEMBER_PERMISSIONS + ADMIN_PERMISSIONS if role == "admin" else MEMBER_PERMISSIONS
+    return (
+        MEMBER_PERMISSIONS + ADMIN_PERMISSIONS
+        if role == "admin"
+        else MEMBER_PERMISSIONS
+    )
 
 
 def read_context(db: Session, account: Account) -> AccountContext:
@@ -59,7 +69,8 @@ def read_context(db: Session, account: Account) -> AccountContext:
         .join(Tenant, Tenant.id == Membership.tenant_id)
         .outerjoin(
             MemberDepartment,
-            (MemberDepartment.tenant_id == Membership.tenant_id) & (MemberDepartment.membership_id == Membership.id),
+            (MemberDepartment.tenant_id == Membership.tenant_id)
+            & (MemberDepartment.membership_id == Membership.id),
         )
         .outerjoin(
             Department,
@@ -73,7 +84,11 @@ def read_context(db: Session, account: Account) -> AccountContext:
     memberships = []
     if rows:
         membership, tenant, _ = rows[0]
-        departments = [DepartmentView(id=dept.id, name=dept.name) for _, _, dept in rows if dept is not None]
+        departments = [
+            DepartmentView(id=dept.id, name=dept.name)
+            for _, _, dept in rows
+            if dept is not None
+        ]
         memberships.append(
             MembershipView(
                 membership_id=membership.id,

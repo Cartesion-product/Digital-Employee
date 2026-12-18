@@ -18,6 +18,8 @@ from .credits import credit_routes
 from .database import database_engine, database_url
 from .errors import error_response, register_request_handling
 from .inference import inference_routes
+from .order_routes import order_routes
+from .organizations.order_portal import order_portal_routes
 from .organizations.call_portal import call_routes
 from .organizations.invitations import Invitations
 from .organizations.enterprise import enterprise_routes
@@ -37,13 +39,16 @@ from .tasks import task_routes
 def create_app() -> FastAPI:
     url = database_url()
     engine = database_engine(url, readiness=True)
-    migrations = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+    migrations = ScriptDirectory(
+        str(Path(__file__).resolve().parents[1] / "migrations")
+    )
     required_heads = frozenset(migrations.get_heads())
     app = FastAPI(title="Hermes SaaS API")
     register_request_handling(app)
     auth = AuthService(database_engine(url))
     desktop = DesktopFlow(auth)
     app.include_router(auth_routes(auth, desktop))
+    app.include_router(order_portal_routes(auth))
     app.include_router(browser_routes(auth, desktop))
     invitations = Invitations(auth, RecoveryMail.from_env())
     tenants = PlatformTenants(auth, invitations)
@@ -57,6 +62,7 @@ def create_app() -> FastAPI:
     app.include_router(model_routes(auth))
     app.include_router(call_routes(auth))
     app.include_router(product_portal_routes(auth))
+    app.include_router(order_routes(auth))
     app.include_router(access_routes(auth))
     app.include_router(release_portal(auth))
     app.include_router(resource_portal(auth))
@@ -72,7 +78,9 @@ def create_app() -> FastAPI:
             with engine.connect() as connection:
                 connection.execute(text("SET LOCAL statement_timeout = '2s'"))
                 connection.execute(text("SELECT 1"))
-                current_heads = frozenset(MigrationContext.configure(connection).get_current_heads())
+                current_heads = frozenset(
+                    MigrationContext.configure(connection).get_current_heads()
+                )
         except SQLAlchemyError:
             return error_response(request, 503, "not_ready", "Service is not ready")
         if current_heads != required_heads:

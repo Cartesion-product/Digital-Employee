@@ -16,7 +16,11 @@ from ..credits import CreditBalance, CreditEntryPage, units_to_points
 # Only this fixed appearance script runs in the console. Login and authorization remain script-free.
 PREFERENCES = Path(__file__).with_name("preferences.js").read_text(encoding="utf-8")
 SCRIPT_HASH = b64encode(sha256(PREFERENCES.encode()).digest()).decode()
-PORTAL_HEADERS = {**HEADERS, "Content-Security-Policy": HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{SCRIPT_HASH}'"}
+PORTAL_HEADERS = {
+    **HEADERS,
+    "Content-Security-Policy": HEADERS["Content-Security-Policy"]
+    + f"; script-src 'sha256-{SCRIPT_HASH}'",
+}
 
 ICONS = {
     "fold": "M3 4v16M20 12H7m6-6-6 6 6 6",
@@ -42,8 +46,15 @@ ICONS = {
     "pause": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M10 9v6m4-6v6",
     "plus": "M5 12h14M12 5v14",
 }
-OPS = {"tenants": ("企业管理", "tenants"), "users": ("账号管理", "users"), "models": ("模型管理", "models"),
-       "calls": ("模型调用", "calls"), "products": ("套餐与积分包", "products"), "audit": ("运营审计", "audit")}
+OPS = {
+    "tenants": ("企业管理", "tenants"),
+    "users": ("账号管理", "users"),
+    "models": ("模型管理", "models"),
+    "calls": ("模型调用", "calls"),
+    "products": ("套餐与积分包", "products"),
+    "orders": ("支付订单", "audit"),
+    "audit": ("运营审计", "audit"),
+}
 ENTERPRISE = {
     "departments": ("部门管理", "departments"),
     "members": ("成员管理", "users"),
@@ -65,9 +76,14 @@ def icon(key: str) -> str:
 
 
 def metrics(*items: tuple[str, str, int]) -> str:
-    return '<dl class="metrics">' + "".join(
-        f'<div><dt>{icon(symbol)}{label}</dt><dd>{number:,}</dd></div>' for symbol, label, number in items
-    ) + "</dl>"
+    return (
+        '<dl class="metrics">'
+        + "".join(
+            f"<div><dt>{icon(symbol)}{label}</dt><dd>{number:,}</dd></div>"
+            for symbol, label, number in items
+        )
+        + "</dl>"
+    )
 
 
 def badge(label: str, tone: str) -> str:
@@ -75,14 +91,16 @@ def badge(label: str, tone: str) -> str:
 
 
 def empty(symbol: str, title: str, hint: str) -> str:
-    return f'<div class="empty">{icon(symbol)}<strong>{title}</strong><p>{hint}</p></div>'
+    return (
+        f'<div class="empty">{icon(symbol)}<strong>{title}</strong><p>{hint}</p></div>'
+    )
 
 
 def nav_item(url: str, label: str, symbol: str, active: bool = False) -> str:
     current = ' aria-current="page"' if active else ""
     return (
         f'<a href="{url}" title="{label}" aria-label="{label}"{current}>'
-        f'{icon(symbol)}<span>{label}</span></a>'
+        f"{icon(symbol)}<span>{label}</span></a>"
     )
 
 
@@ -92,44 +110,65 @@ def group(label: str, items: str) -> str:
 
 def menu(routes: dict, root: str, active: str, groups: dict) -> str:
     return "".join(
-        group(label, "".join(nav_item(f"{root}/{key}", *routes[key], active == key) for key in keys))
+        group(
+            label,
+            "".join(
+                nav_item(f"{root}/{key}", *routes[key], active == key) for key in keys
+            ),
+        )
         for label, keys in groups.items()
     )
 
 
 def layout(
-    title: str, content: str, navigation: str, *, root: str, context: str, area: str,
-    description: str, email: str, status: int = 200,
+    title: str,
+    content: str,
+    navigation: str,
+    *,
+    root: str,
+    context: str,
+    area: str,
+    description: str,
+    email: str,
+    status: int = 200,
 ) -> HTMLResponse:
     heading = escape(title)
     name = escape(email.partition("@")[0]) or "我的账号"
     initials = escape(email.partition("@")[0][:2].upper()) or "我"
     return HTMLResponse(
-        HEAD + f'<title>{escape(context)} · {heading} · Zeroth AI</title>'
+        HEAD + f"<title>{escape(context)} · {heading} · Zeroth AI</title>"
         f'<script>{PREFERENCES}</script><link rel="stylesheet" href="/ops/style.css">'
         '</head><body class="portal"><aside class="rail">'
         '<button type="button" class="rail-toggle" aria-controls="navigation" aria-label="收起导航">'
-        f'{icon("fold")}{icon("menu")}</button>'
+        f"{icon('fold')}{icon('menu')}</button>"
         f'<a class="brand" href="{root}" aria-label="Zeroth AI 首页">'
         f'<img src="/account/zeroth.svg" alt=""><span>Zeroth AI<small>{area}</small></span></a>'
         '<div id="navigation">'
         f'<a class="identity-row" href="/account" title="账号设置" aria-label="查看我的账号设置">{icon("account")}'
-        f'<span>{name}</span><small>账号</small>{icon("jump")}</a>'
+        f"<span>{name}</span><small>账号</small>{icon('jump')}</a>"
         f'<a class="scope" href="{root}" title="{escape(context)}"><span>当前空间</span>'
-        f'<strong>{escape(context)}</strong></a>'
+        f"<strong>{escape(context)}</strong></a>"
         f'<nav aria-label="主导航">{navigation}</nav>'
         f'<a class="profile" href="/account" aria-label="我的账号" title="我的账号"><b>{initials}</b>'
-        f'<span>{name}<small>{escape(email)}</small></span></a></div></aside>'
+        f"<span>{name}<small>{escape(email)}</small></span></a></div></aside>"
         f'<main class="workspace"><header><span aria-hidden="true">//</span>{escape(context)}　/　{heading}</header>'
         f'<div class="heading"><h1>{heading}</h1><p>{escape(description)}</p></div>'
-        f'{content}</main></body></html>',
-        status_code=status, headers=PORTAL_HEADERS,
+        f"{content}</main></body></html>",
+        status_code=status,
+        headers=PORTAL_HEADERS,
     )
 
 
 def shell(
-    title: str, content: str, status: int = 200, *, active: str = "", tenant_id: UUID | None = None,
-    tenant_name: str = "", description: str = "", email: str = "",
+    title: str,
+    content: str,
+    status: int = 200,
+    *,
+    active: str = "",
+    tenant_id: UUID | None = None,
+    tenant_name: str = "",
+    description: str = "",
+    email: str = "",
 ) -> HTMLResponse:
     root = f"/enterprise/{tenant_id}" if tenant_id else "/ops"
     area = "企业管理" if tenant_id else "平台运营"
@@ -139,21 +178,38 @@ def shell(
             "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
             "计费管理": ("limits",),
         }
-        if tenant_id else {"平台管理": ("tenants", "users"), "运营管理": ("models", "calls", "products", "audit")}
+        if tenant_id
+        else {
+            "平台管理": ("tenants", "users"),
+            "运营管理": ("models", "calls", "products", "orders", "audit"),
+        }
     )
     if status == 403:
         root = "/account"
         groups = {}
     navigation = menu(ENTERPRISE if tenant_id else OPS, root, active, groups)
     navigation += group("个人账号", nav_item("/account", "账号设置", "settings"))
-    return layout(title, content, navigation, root=root, context=tenant_name or area, area=area,
-                  email=email, description=description, status=status)
+    return layout(
+        title,
+        content,
+        navigation,
+        root=root,
+        context=tenant_name or area,
+        area=area,
+        email=email,
+        description=description,
+        status=status,
+    )
 
 
 def account_page(email: str, context: AccountContext, logout: str) -> HTMLResponse:
-    navigation = group("个人账号", nav_item("/account", "账号设置", "account", True)
-                       + nav_item("/join", "接受企业邀请", "invitations")
-                       + nav_item("#security", "账号安全", "lock"))
+    navigation = group(
+        "个人账号",
+        nav_item("/account", "账号设置", "account", True)
+        + nav_item("/account/orders", "购买与订单", "products")
+        + nav_item("/join", "接受企业邀请", "invitations")
+        + nav_item("#security", "账号安全", "lock"),
+    )
     shortcuts = ""
     if "platform.tenants.manage" in context.platform_permissions:
         navigation += menu(OPS, "/ops", "", {"平台运营": tuple(OPS)})
@@ -163,18 +219,31 @@ def account_page(email: str, context: AccountContext, logout: str) -> HTMLRespon
         role = "企业管理员" if member.role == "admin" else "员工"
         status = " · 已停用" if member.status == "suspended" else ""
         departments = "、".join(escape(dept.name) for dept in member.departments)
-        spaces += f'<p>{escape(member.tenant_name)} · {role}{status}</p>'
+        spaces += f"<p>{escape(member.tenant_name)} · {role}{status}</p>"
         if departments:
             spaces += f'<p class="quiet">所属部门　{departments}</p>'
         if "catalog.read" in member.permissions:
             spaces += f'<p><a href="/catalog/{member.tenant_id}">部门助手目录 →</a></p>'
         if "tenant.departments.manage" in member.permissions:
             root = f"/enterprise/{member.tenant_id}"
-            navigation += menu(ENTERPRISE, root, "", {
-                "企业管理": ("departments", "members", "invitations"),
-                "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
-            })
-            shortcuts += f'<a class="button" href="{root}">{icon("departments")}企业管理</a>'
+            navigation += menu(
+                ENTERPRISE,
+                root,
+                "",
+                {
+                    "企业管理": ("departments", "members", "invitations"),
+                    "模型与资源": (
+                        "models",
+                        "skills",
+                        "connectors",
+                        "agents",
+                        "releases",
+                    ),
+                },
+            )
+            shortcuts += (
+                f'<a class="button" href="{root}">{icon("departments")}企业管理</a>'
+            )
     content = (
         f'<section class="account-links"><p>登录邮箱　{escape(email)}</p><div class="inline-actions">'
         f'{shortcuts}<a class="button" href="/account/credits">{icon("audit")}积分与账本</a>'
@@ -185,10 +254,18 @@ def account_page(email: str, context: AccountContext, logout: str) -> HTMLRespon
         f'<section class="spaces"><h2>工作空间</h2>{spaces}</section>'
         '<section id="security"><h2>账号安全</h2><p>退出当前浏览器的登录不会影响桌面客户端。</p>'
         f'<div class="inline-actions"><a class="button" href="/account/recover">{icon("lock")}重置密码</a>{logout}</div>'
-        '</section>'
+        "</section>"
     )
-    return layout("账号设置", content, navigation, root="/account", context="个人空间", area="个人账号",
-                  email=email, description="管理登录信息、工作空间和显示偏好。")
+    return layout(
+        "账号设置",
+        content,
+        navigation,
+        root="/account",
+        context="个人空间",
+        area="个人账号",
+        email=email,
+        description="管理登录信息、工作空间和显示偏好。",
+    )
 
 
 def _points(units: int) -> str:
@@ -204,46 +281,76 @@ def credits_page(
 ):
     spaces = [('<a href="/account/credits">个人空间</a>', tenant_id is None)]
     spaces.extend(
-        (f'<a href="/account/credits?tenant_id={member.tenant_id}">{escape(member.tenant_name)} · 企业共享池</a>',
-         tenant_id == member.tenant_id)
-        for member in context.memberships if "model.invoke" in member.permissions
+        (
+            f'<a href="/account/credits?tenant_id={member.tenant_id}">{escape(member.tenant_name)} · 企业共享池</a>',
+            tenant_id == member.tenant_id,
+        )
+        for member in context.memberships
+        if "model.invoke" in member.permissions
     )
-    selector = "<nav class=\"credit-spaces\" aria-label=\"选择积分空间\">" + "".join(
-        f'<span class="badge {"active" if active else ""}">{label}</span>' for label, active in spaces
-    ) + "</nav>"
+    selector = (
+        '<nav class="credit-spaces" aria-label="选择积分空间">'
+        + "".join(
+            f'<span class="badge {"active" if active else ""}">{label}</span>'
+            for label, active in spaces
+        )
+        + "</nav>"
+    )
     rows = "".join(
         "<tr>"
         f'<td><time datetime="{item.created_at.isoformat()}">{item.created_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC</time></td>'
-        f'<td>{"积分入账" if item.entry_type == "grant" else "模型调用扣费" if item.entry_type == "spend" else "冲正"}</td>'
+        f"<td>{'积分入账' if item.entry_type == 'grant' else '模型调用扣费' if item.entry_type == 'spend' else '冲正'}</td>"
         f'<td class="credit-amount">{_points(item.amount_units)} 分</td>'
-        f'<td>{escape(item.source_type)}<code>{escape(item.source_key)}</code></td></tr>'
+        f"<td>{escape(item.source_type)}<code>{escape(item.source_key)}</code></td></tr>"
         for item in ledger.items
     )
     next_page = (
         f'<a class="next" href="/account/credits?{("tenant_id=" + str(tenant_id) + "&") if tenant_id else ""}cursor={ledger.next_cursor}">更早记录 →</a>'
-        if ledger.next_cursor else ""
+        if ledger.next_cursor
+        else ""
     )
     content = (
         f'{selector}<section class="credit-summary"><div><span>当前可用</span><strong>{_points(balance.available_units)}</strong>'
-        f'<small>积分</small></div><div><span>账户余额</span><strong>{_points(balance.balance_units)}</strong>'
-        '<small>积分 · 已入账累计扣除冲正</small></div><p>积分以 0.0001 分为最小单位。企业空间余额由企业成员共享，实际调用受后续配额规则约束。</p></section>'
+        f"<small>积分</small></div><div><span>账户余额</span><strong>{_points(balance.balance_units)}</strong>"
+        "<small>积分 · 已入账累计扣除冲正</small></div><p>积分以 0.0001 分为最小单位。企业空间余额由企业成员共享，实际调用受后续配额规则约束。</p></section>"
         '<section><h2>积分流水</h2><div class="table-wrap"><table class="responsive"><thead><tr>'
-        '<th>时间</th><th>类型</th><th>变动</th><th>来源</th></tr></thead>'
-        f'<tbody>{rows or "<tr><td colspan=4>暂无积分流水</td></tr>"}</tbody></table></div>{next_page}</section>'
+        "<th>时间</th><th>类型</th><th>变动</th><th>来源</th></tr></thead>"
+        f"<tbody>{rows or '<tr><td colspan=4>暂无积分流水</td></tr>'}</tbody></table></div>{next_page}</section>"
     )
-    navigation = group("个人账号", nav_item("/account", "账号设置", "account")
-                       + nav_item("/account/credits", "积分与账本", "audit", True)
-                       + nav_item("/join", "接受企业邀请", "invitations"))
+    navigation = group(
+        "个人账号",
+        nav_item("/account", "账号设置", "account")
+        + nav_item("/account/credits", "积分与账本", "audit", True)
+        + nav_item("/account/orders", "购买与订单", "products")
+        + nav_item("/join", "接受企业邀请", "invitations"),
+    )
     if "platform.tenants.manage" in context.platform_permissions:
         navigation += menu(OPS, "/ops", "", {"平台运营": tuple(OPS)})
     for member in context.memberships:
         if "tenant.departments.manage" in member.permissions:
             root = f"/enterprise/{member.tenant_id}"
-            navigation += menu(ENTERPRISE, root, "", {
-                "企业管理": ("departments", "members", "invitations"),
-                "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
-            })
+            navigation += menu(
+                ENTERPRISE,
+                root,
+                "",
+                {
+                    "企业管理": ("departments", "members", "invitations"),
+                    "模型与资源": (
+                        "models",
+                        "skills",
+                        "connectors",
+                        "agents",
+                        "releases",
+                    ),
+                },
+            )
     return layout(
-        "积分与账本", content, navigation, root="/account", context="积分账户", area="个人账号",
-        email=email, description="查看个人积分和可访问企业共享池的余额与不可覆盖流水。",
+        "积分与账本",
+        content,
+        navigation,
+        root="/account",
+        context="积分账户",
+        area="个人账号",
+        email=email,
+        description="查看个人积分和可访问企业共享池的余额与不可覆盖流水。",
     )
