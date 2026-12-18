@@ -115,6 +115,66 @@ export interface SaaSBillingOverview {
   balance: SaaSCreditBalance
   entries: { items: SaaSCreditEntry[]; next_cursor: string | null }
   calls: { items: SaaSModelCallUsage[]; next_cursor: string | null }
+  purchases?: SaaSPurchases | null
+}
+
+export interface SaaSProduct {
+  id: string
+  name: string
+  description: string
+  kind: 'credit_pack' | 'monthly_membership'
+  currency: string
+  price_amount: string
+  credit_units: number
+  gift_units: number
+  duration_days: number
+}
+
+export interface SaaSOrder {
+  id: string
+  buyer_id: string
+  tenant_id: string | null
+  account_id: string
+  beneficiary: string
+  snapshot: SaaSProduct
+  payment_status: 'pending' | 'paid' | 'cancelled'
+  fulfillment_status: 'none' | 'pending' | 'issued' | 'review'
+  created_at: string
+}
+
+export interface SaaSPurchases {
+  buyer_id: string
+  account_id: string
+  tenant_id: string | null
+  beneficiary: string
+  test_payment: boolean
+  products: SaaSProduct[]
+  orders: SaaSOrder[]
+  membership: {
+    product_sku: string
+    current_period_end: string
+    status: 'active' | 'cancelled' | 'expired'
+    gift_status: 'issued' | 'scheduled' | null
+    gift_units: number | null
+  } | null
+  lots: {
+    id: string
+    source_type: string
+    remaining_units: number
+    original_units: number
+    expires_at: string | null
+    expired: boolean
+  }[]
+}
+
+export type SaaSPurchaseAction =
+  | { action: 'create'; productId: string; requestKey: string }
+  | { action: 'paid' | 'cancelled' | 'refresh'; orderId: string }
+
+export interface SaaSPurchaseInput {
+  userId: string
+  tenantId: string | null
+  operation: SaaSPurchaseAction
 }
 
 export interface SaaSCatalogItem {
@@ -214,6 +274,7 @@ export interface SaaSAccountBridge {
   startTask?: (input: SaaSTaskStart) => Promise<SaaSStartedTask>
   bindTask?: (input: SaaSSessionTask) => Promise<void>
   billing?: () => Promise<SaaSBillingOverview>
+  purchase?: (input: SaaSPurchaseInput) => Promise<SaaSBillingOverview>
   openJoin: () => Promise<void>
   openEnterprise: () => Promise<void>
   signIn: () => Promise<SaaSAccount>

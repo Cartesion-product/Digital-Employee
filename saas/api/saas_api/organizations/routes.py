@@ -15,6 +15,7 @@ from ..auth.service import AuthService
 from ..errors import ApiError
 from ..quotas import QuotaDirectory, QuotaPolicyChange, QuotaUsage, member_quota_usage, quota_directory, set_quota_policy
 from .release_routes import release_routes
+from .usage import UsageFilters, UsageReport, usage_report
 from .resource_routes import resource_routes
 from .context import AccountContext, read_context
 from .departments import (
@@ -261,6 +262,11 @@ def organization_routes(auth: AuthService, invitations: Invitations, tenants: Pl
     def tenant_usage(tenant_id: UUID, account: Identity) -> QuotaUsage:
         with auth.sessions() as db:
             return member_quota_usage(db, tenant_id, account.id)
+
+    @router.get("/tenants/{tenant_id}/usage/calls", response_model=UsageReport)
+    def tenant_calls(tenant_id: UUID, account: Identity, filters: Annotated[UsageFilters, Query()]):
+        with auth.sessions() as db:
+            return usage_report(db, tenant_id, account.id, filters)
 
     router.include_router(release_routes(auth, account_for))
     router.include_router(resource_routes(auth, account_for))

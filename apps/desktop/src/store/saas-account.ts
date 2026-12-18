@@ -3,6 +3,7 @@ import { atom } from 'nanostores'
 import type {
   SaaSAccount,
   SaaSAccountBridge,
+  SaaSPurchaseInput,
   SaaSSpaceSelection,
   SaaSSpaceSnapshot,
   SaaSWorkspace
@@ -259,6 +260,8 @@ export function createSaaSAccountStore(bridge: SaaSAccountBridge) {
     leaveEnterprise: () => writeSpace(bridge.leaveEnterprise),
     context: () => bridge.context(),
     billing: () => (bridge.billing ? bridge.billing() : Promise.reject(new Error('SaaS billing is unavailable'))),
+    purchase: (input: SaaSPurchaseInput) =>
+      bridge.purchase ? bridge.purchase(input) : Promise.reject(new Error('SaaS purchases are unavailable')),
     openJoin: () => bridge.openJoin(),
     openEnterprise: () => bridge.openEnterprise()
   }

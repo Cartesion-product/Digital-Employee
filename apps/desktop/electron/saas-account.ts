@@ -22,6 +22,7 @@ import type {
 import { createReleaseCatalog } from './saas-catalog'
 import { installedConnectorPath, runConnectorAction } from './saas-connector'
 import { startModelBridge, taskKey } from './saas-model'
+import { purchaseOrder, readPurchases } from './saas-purchases'
 import { createSaaSSpaceController, createSaaSSpaceStorage, selectionFrom } from './saas-spaces'
 import { type createSaaSWorkspaceStorage, saasWorkspaceKey } from './saas-workspace'
 
@@ -548,7 +549,7 @@ export function registerSaaSAccount(
   }
   const releases = createReleaseCatalog(releaseAccess, app.getVersion())
 
-  async function billing(): Promise<SaaSBillingOverview> {
+  async function billing(input?: unknown): Promise<SaaSBillingOverview> {
     const initial = await session()
     const access = billingSession(
       initial,
@@ -569,6 +570,9 @@ export function registerSaaSAccount(
     const tenant = snapshot.selection.kind === 'enterprise' ? snapshot.selection.tenant_id : undefined
     const suffix = tenant ? '?tenant_id=' + encodeURIComponent(tenant) : ''
     const headers = bearer(access.tokens)
+    const orderId = input === undefined ? undefined : await purchaseOrder(request, headers, snapshot, input)
+    // An issued order must never be paired with a balance read before its grant committed.
+    const purchases = await readPurchases(request, headers, snapshot, orderId)
     const [balance, entries, calls] = await Promise.all([
       request<SaaSBillingOverview['balance']>('/api/v1/credits/balance' + suffix, { headers }),
       request<SaaSBillingOverview['entries']>('/api/v1/credits/entries' + suffix + (suffix ? '&' : '?') + 'limit=10', {
@@ -592,7 +596,22 @@ export function registerSaaSAccount(
     ) {
       throw new Error('saas_account_unavailable')
     }
-    return { userId: access.account.id, tenantId: tenant ?? null, balance, entries, calls }
+    if (
+      purchases &&
+      (purchases.account_id !== balance.account_id ||
+        purchases.buyer_id !== access.account.id ||
+        purchases.tenant_id !== (tenant ?? null) ||
+        (orderId && purchases.orders[0]?.id !== orderId) ||
+        purchases.orders.some(
+          order =>
+            order.account_id !== balance.account_id ||
+            order.buyer_id !== access.account.id ||
+            order.tenant_id !== (tenant ?? null)
+        ))
+    ) {
+      throw new Error('saas_account_unavailable')
+    }
+    return { userId: access.account.id, tenantId: tenant ?? null, balance, entries, calls, purchases }
   }
 
   const taskIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -755,7 +774,8 @@ export function registerSaaSAccount(
       return spaceController().leaveEnterprise().then(profileScope)
     },
     catalog: releases.catalog,
-    billing,
+    billing: () => billing(),
+    purchase: (input: unknown) => billing(input),
     installRelease: releases.install,
     updateRelease: releases.update,
     rollbackRelease: releases.rollback,

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { createSaaSAccountStore } from '@/store/saas-account'
 
-import type { SaaSBillingOverview } from '../../../electron/saas-account-types'
+import type { SaaSBillingOverview, SaaSPurchaseInput, SaaSPurchases } from '../../../electron/saas-account-types'
 
 import { SaaSBillingSettings } from './saas-billing'
 
@@ -60,7 +60,10 @@ function overview(balanceUnits = 1_002_500, tenantId: string | null = null): Saa
   }
 }
 
-async function setup(billing: () => Promise<SaaSBillingOverview>) {
+async function setup(
+  billing: () => Promise<SaaSBillingOverview>,
+  purchase?: (input: SaaSPurchaseInput) => Promise<SaaSBillingOverview>
+) {
   const native = {
     enabled: true,
     account: vi.fn(),
@@ -70,6 +73,7 @@ async function setup(billing: () => Promise<SaaSBillingOverview>) {
     selectSpace: vi.fn(),
     leaveEnterprise: vi.fn(),
     billing,
+    purchase: vi.fn(purchase),
     openJoin: vi.fn(),
     openEnterprise: vi.fn(),
     signIn: vi.fn(),
@@ -119,7 +123,88 @@ it('shows the active payer balance and groups the account holder’s calls by ta
   await waitFor(() => expect(native.billing).toHaveBeenCalledTimes(2))
   expect(await screen.findByText('甲企业 · 企业共享池，仅展示当前账号发起的调用。')).toBeTruthy()
   expect(await screen.findByText('23')).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Membership & credits' })).toBeNull()
   expect(screen.queryByText('100.25')).toBeNull()
+})
+
+it('confirms the payer before a test purchase and resumes the same order through fulfillment', async () => {
+  const product = {
+    id: 'product',
+    sku: 'credit-pack',
+    version: 1,
+    name: '入门积分包',
+    description: '可用于企业空间。',
+    kind: 'credit_pack' as const,
+    audience: 'enterprise',
+    currency: 'CNY',
+    price_amount: '9.9000',
+    credit_units: 1_000_000,
+    gift_units: 100_000,
+    duration_days: 90
+  }
+  const order = {
+    id: '12345678-1234-1234-1234-123456789012',
+    buyer_id: account.id,
+    tenant_id: 'tenant',
+    account_id: 'account',
+    beneficiary: '甲企业',
+    snapshot: product,
+    payment_status: 'pending' as const,
+    fulfillment_status: 'none' as const,
+    created_at: '2026-12-18T00:00:00Z'
+  }
+  const current = (orders: SaaSPurchases['orders'], testPayment = true): SaaSBillingOverview => ({
+    ...overview(1_002_500, 'tenant'),
+    balance: { ...overview(1_002_500, 'tenant').balance, account_id: 'account' },
+    purchases: {
+      buyer_id: account.id,
+      account_id: 'account',
+      tenant_id: 'tenant',
+      beneficiary: '甲企业',
+      test_payment: testPayment,
+      products: [product],
+      orders,
+      membership: null,
+      lots: []
+    }
+  })
+  const issued = {
+    ...order,
+    payment_status: 'paid' as const,
+    fulfillment_status: 'issued' as const
+  }
+  const purchase = vi
+    .fn<(input: SaaSPurchaseInput) => Promise<SaaSBillingOverview>>()
+    .mockResolvedValueOnce(current([order]))
+    .mockResolvedValueOnce(current([issued], false))
+  const { controller } = await setup(async () => current([]), purchase)
+  await act(async () => {
+    controller.spaceState.set({
+      snapshot: {
+        context: {
+          ...context,
+          memberships: [{ ...context.memberships[0], role: 'admin', permissions: ['model.invoke', 'tenant.purchase'] }]
+        },
+        selection: { kind: 'enterprise', tenant_id: 'tenant', membership_id: 'membership', department_id: 'sales' },
+        issue: null
+      },
+      busy: false,
+      error: null
+    })
+  })
+  render(<SaaSBillingSettings controller={controller} />)
+  const region = await screen.findByRole('region', { name: '积分与模型用量' })
+  await waitFor(() => expect(region.textContent).toContain('入门积分包'))
+  fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+  expect(screen.getAllByText('Beneficiary · 甲企业')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Place order' }))
+  await waitFor(() => expect(purchase).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Simulate payment' })).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Simulate payment' }))
+  await waitFor(() => expect(purchase).toHaveBeenCalledTimes(2))
+  expect(purchase.mock.calls.map(([input]) => input.operation.action)).toEqual(['create', 'paid'])
+  expect(purchase.mock.calls[1][0].operation).toMatchObject({ action: 'paid', orderId: order.id })
+  await waitFor(() => expect(screen.getByText(/Paid · Credited/)).toBeTruthy())
 })
 
 it('withholds a different window’s payer and reloads the workspace before retry', async () => {

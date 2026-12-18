@@ -104,6 +104,12 @@ uv run --locked --env-file .env python -m pytest -q tests/test_quotas.py
 uv run --locked --env-file .env python -m pytest -q tests/test_model_calls.py
 ```
 
+M20 购买、企业用量筛选与权限隔离可使用 `tests/test_purchases.py` 单独回归。它会创建独立 PostgreSQL 测试库，不触碰本机开发账号的订单。
+
+```powershell
+uv run --locked --env-file .env python -m pytest -q tests/test_purchases.py
+```
+
 余额、只读流水与本人调用摘要接口分别为 `GET /api/v1/credits/balance`、`GET /api/v1/credits/entries` 和 `GET /api/v1/credits/calls`。可用 `tenant_id` 查询当前成员获准访问的企业共享池。金额以整数单位返回，1 积分为 10,000 单位。余额分别返回 `balance_units`、扣除有效预占后的未过期可用额 `available_units` 及仍锁定在有效积分批次上的 `reserved_units`。用户不能通过 Web 或公开 API 创建积分。账号页面入口为 `/account/credits`。
 
 `/credits/calls` 返回当前账号本人在指定付款空间发起的模型调用摘要。个人空间通过省略 `tenant_id` 查询，企业空间必须是当前有效成员并具备 `model.invoke` 权限。其他企业按 404 处理，企业空间响应也会排除同事的调用。支持 `limit`（1–100，默认 50）和 `cursor` 稳定分页。摘要包括模型、调用与计费状态、实际 Token、扣费单位、开始时间、耗时、首 Token 延迟和清理后的错误摘要，不含提示词、工具定义、鉴权头或原始响应。响应为 `Cache-Control: no-store`。桌面账号设置当前读取首 50 次本人调用与首 10 笔流水，并按任务折叠显示。完整请求/响应原文只在运营端受审计保护的模型调用详情中查看。

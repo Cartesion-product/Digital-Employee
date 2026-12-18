@@ -152,6 +152,14 @@ dd { margin-top: 6px; font-variant-numeric: tabular-nums }
 .metrics { grid-template-columns: repeat(3,minmax(0,1fr)) }
 .metrics svg { width: 17px; height: 17px }
 .search { align-items: end }
+.usage-filters {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr));
+  gap: 14px 18px; align-items: end;
+}
+.usage-filters :is(input,select) { width: 100%; min-width: 0 }
+.usage-filters label { min-width: 0 }
+.usage-filters .inline-actions { min-height: 42px; gap: 20px }
+.metrics dd { overflow-wrap: anywhere }
 .search input { width: min(230px,100%) }
 .search label { max-width: 100% }
 .search button { flex: none; padding-inline: 20px }

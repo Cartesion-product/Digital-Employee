@@ -60,7 +60,7 @@ def _view(db: Session, subscription: MembershipSubscription, now: datetime):
     )
 
 
-def _for_account(db: Session, account_id: UUID, now: datetime):
+def membership_history(db: Session, account_id: UUID, now: datetime, *, limit: int = 50):
     rows = db.scalars(
         select(MembershipSubscription)
         .where(MembershipSubscription.account_id == account_id)
@@ -68,7 +68,7 @@ def _for_account(db: Session, account_id: UUID, now: datetime):
             MembershipSubscription.current_period_end.desc(),
             MembershipSubscription.created_at.desc(),
         )
-        .limit(50)
+        .limit(limit)
     ).all()
     return [_view(db, row, now) for row in rows]
 
@@ -90,7 +90,7 @@ def membership_routes(auth: AuthService) -> APIRouter:
     def recent(actor: Identity, tenant_id: TenantId = None):
         with auth.sessions() as db:
             account_id, _ = beneficiary(db, actor, tenant_id)
-            return _for_account(db, account_id, datetime.now(UTC))
+            return membership_history(db, account_id, datetime.now(UTC))
 
     @router.post("/{subscription_id}/cancel", response_model=MembershipView)
     def cancel(

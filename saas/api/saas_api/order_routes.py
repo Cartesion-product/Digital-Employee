@@ -11,6 +11,7 @@ from .auth.routes import access_token, bearer
 from .auth.schemas import Account
 from .auth.service import AuthService
 from .errors import ApiError
+from .purchases import PurchaseSummary, purchase_summary
 from .orders import (
     Checkout,
     OrderView,
@@ -36,6 +37,11 @@ def order_routes(auth: AuthService) -> APIRouter:
         return auth.account(access_token(authorization))
 
     Identity = Annotated[Account, Depends(account_for)]
+
+    @router.get("/purchases", response_model=PurchaseSummary)
+    def purchases(actor: Identity, tenant_id: UUID | None = None, order_id: UUID | None = None):
+        with auth.sessions() as db:
+            return purchase_summary(db, actor, tenant_id, order_id)
 
     @router.get("/products", response_model=list[ProductView])
     def products(actor: Identity, tenant_id: UUID | None = None):

@@ -66,6 +66,8 @@ ENTERPRISE = {
     "agents": ("助手模板", "agents"),
     "releases": ("发布记录", "releases"),
     "limits": ("额度管理", "quota"),
+    "usage": ("用量分析", "calls"),
+    "billing": ("会员与积分", "products"),
 }
 
 
@@ -177,7 +179,7 @@ def shell(
         {
             "组织管理": ("departments", "members", "invitations"),
             "模型与资源": ("models", "skills", "connectors", "agents", "releases"),
-            "计费管理": ("limits",),
+            "计费管理": ("usage", "billing", "limits"),
         }
         if tenant_id
         else {

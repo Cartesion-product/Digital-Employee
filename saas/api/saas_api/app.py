@@ -30,6 +30,7 @@ from .organizations.order_portal import order_portal_routes
 from .organizations.call_portal import call_routes
 from .organizations.invitations import Invitations
 from .organizations.enterprise import enterprise_routes
+from .organizations.billing_portal import enterprise_billing_routes
 from .organizations.enterprise_members import member_routes
 from .organizations.join import invitation_routes
 from .organizations.model_access import access_routes
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(invitation_routes(auth, invitations))
     app.include_router(portal_routes(auth, tenants))
     app.include_router(enterprise_routes(auth))
+    app.include_router(enterprise_billing_routes(auth))
     app.include_router(member_routes(auth, invitations))
     app.include_router(task_routes(auth))
     app.include_router(credit_routes(auth))

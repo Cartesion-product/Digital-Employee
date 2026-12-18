@@ -162,15 +162,24 @@ def checkout(db: Session, actor: Account, body: Checkout) -> PurchaseOrder:
     return result
 
 
-def history(db: Session, actor: Account, account_id: UUID):
-    return db.scalars(
+def history(db: Session, actor: Account, account_id: UUID, *, recover: bool = False):
+    query = (
         select(PurchaseOrder)
         .where(
             PurchaseOrder.buyer_id == actor.id, PurchaseOrder.account_id == account_id
         )
         .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
-        .limit(50)
-    ).all()
+    )
+    recent = query.limit(50)
+    if recover:
+        # Unfinished payments must survive a restart even after 50 newer orders.
+        recent_ids = recent.with_only_columns(PurchaseOrder.id)
+        recent = query.where(
+            PurchaseOrder.id.in_(recent_ids)
+            | (PurchaseOrder.payment_status == "pending")
+            | PurchaseOrder.fulfillment.has(FulfillmentEvent.status == "pending")
+        )
+    return db.scalars(recent).all()
 
 
 def owned_order(

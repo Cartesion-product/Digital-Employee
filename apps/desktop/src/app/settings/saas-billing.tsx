@@ -6,6 +6,8 @@ import type { saasAccountController } from '@/store/saas-account'
 
 import type { SaaSBillingOverview, SaaSModelCallUsage, SaaSSpaceSnapshot } from '../../../electron/saas-account-types'
 
+import { SaaSPurchasePanel } from './saas-purchases'
+
 type Controller = NonNullable<ReturnType<typeof saasAccountController>>
 interface LoadState {
   scope: string
@@ -239,6 +241,16 @@ export function SaaSBillingSettings({ controller }: { controller: Controller }) 
 
       {state.data && (
         <>
+          {(selection?.kind === 'personal' || membership?.permissions.includes('tenant.purchase')) && (
+            <SaaSPurchasePanel
+              controller={controller}
+              data={state.data}
+              key={scopeKey}
+              update={next =>
+                setState(previous => (previous.data === state.data ? { ...previous, data: next } : previous))
+              }
+            />
+          )}
           <div className="space-y-2">
             <h4 className="text-xs font-semibold tracking-wide text-muted-foreground">按任务汇总 · 最近 50 次调用</h4>
             {groups.length === 0 ? (

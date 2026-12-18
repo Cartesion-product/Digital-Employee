@@ -20,8 +20,11 @@ from sqlalchemy.orm import Session
 from saas_api.credits import grant_credits
 from saas_api.credits_models import CreditAccount, CreditLedgerEntry
 from saas_api.model_calls import ModelCall
+from saas_api.order_models import PurchaseOrder
+from saas_api.organizations.models import Membership
 from saas_api.task_models import TaskOwner
 from test_auth import credentials
+from test_fulfillment import _product
 from test_model_calls import DATA, configure
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -119,8 +122,8 @@ def run_desktop(tmp_path, origin, account, tokens, department):
 
 @pytest.mark.skipif(not AGENT or not ELECTRON, reason="Set SAAS_AGENT_PYTHON and SAAS_TEST_ELECTRON for desktop acceptance")
 def test_desktop_tool_calls_match_each_payers_ledger(auth_client, organization, monkeypatch, tmp_path):
-    engine, accounts, tenant, _, sales, _, member = organization
-    account = accounts["employee"]
+    engine, accounts, tenant, _, sales, _, _ = organization
+    account = accounts["admin"]
     workspace = UUID(account["personal_workspace_id"])
     probes = {tmp_path / f"{kind}.txt": uuid4().hex for kind in ("enterprise", "personal")}
     for file, value in probes.items():
@@ -129,6 +132,10 @@ def test_desktop_tool_calls_match_each_payers_ledger(auth_client, organization, 
     with socket.socket() as sock, ThreadingHTTPServer(("127.0.0.1", 0), local_model(probes)) as provider:
         url = f"http://127.0.0.1:{provider.server_port}/v1"
         monkeypatch.setenv("SAAS_MODEL_LOCAL_ORIGINS", url)
+        monkeypatch.setenv("SAAS_TEST_PAYMENT_KEY", uuid4().hex + uuid4().hex)
+        monkeypatch.setenv("SAAS_TEST_PAYMENT_MODE", "1")
+        monkeypatch.setenv("SAAS_FULFILLMENT_WORKER", "1")
+        _product(engine, accounts)
         path, form = configure(auth_client, engine, url)
         for revision, action in [(2, {"action": "default"}), (3, {"input_points": "1", "output_points": "2"})]:
             target = path if revision == 2 else path + "/rates"
@@ -145,7 +152,7 @@ def test_desktop_tool_calls_match_each_payers_ledger(auth_client, organization, 
         login = auth_client.post("/auth/login", json=credentials(account["email"]))
         assert login.status_code == 200
         sock.bind(("127.0.0.1", 0))
-        api = uvicorn.Server(uvicorn.Config(auth_client.app, lifespan="off", log_level="error", access_log=False))
+        api = uvicorn.Server(uvicorn.Config(auth_client.app, log_level="error", access_log=False))
         api_thread = Thread(target=api.run, kwargs={"sockets": [sock]}, daemon=True)
         api_thread.start()
         model_thread = Thread(target=provider.serve_forever, daemon=True)
@@ -169,7 +176,10 @@ def test_desktop_tool_calls_match_each_payers_ledger(auth_client, organization, 
         for kind, payer in payers.items():
             if kind == "enterprise":
                 owner, = [item for item in owners if item.tenant_id == tenant]
-                assert (owner.membership_id, owner.department_id) == (member, sales)
+                admin_membership = db.scalar(select(Membership.id).where(
+                    Membership.tenant_id == tenant, Membership.user_id == UUID(account["id"]),
+                ))
+                assert (owner.membership_id, owner.department_id) == (admin_membership, sales)
             else:
                 owner, = [item for item in owners if item.personal_workspace_id == workspace]
             calls = db.scalars(select(ModelCall).where(ModelCall.task_id == owner.id)).all()
@@ -180,6 +190,20 @@ def test_desktop_tool_calls_match_each_payers_ledger(auth_client, organization, 
             assert all(c.state == "success" and c.billing_state == "settled" and c.code == DATA["code"] for c in calls)
             assert all(c.charged_units == 2 and c.usage["total_tokens"] == 145 for c in calls)
             assert {s.reservation_id: -s.amount_units for s in spends} == {c.reservation_id: c.charged_units for c in calls}
-            assert db.get_one(CreditAccount, payer).balance_units == 1_000_000 - 2 * len(calls)
+            assert db.get_one(CreditAccount, payer).balance_units == 1_000_000 + 1_107_500 - 2 * len(calls)
             assert shown[kind] == {"task": str(owner.id)[:8], "count": len(calls)}
             print(kind, len(calls), "calls,", len(calls) * 145, "tokens,", len(calls) * 2, "credit units")
+        purchases = db.scalars(select(PurchaseOrder).where(PurchaseOrder.buyer_id == UUID(account["id"]))).all()
+        assert len(purchases) == 2
+        assert {(item.tenant_id, item.account_id) for item in purchases} == {
+            (tenant, payers["enterprise"]), (None, payers["personal"]),
+        }
+        assert all(item.payment_status == "paid" and item.fulfillment_status == "issued" for item in purchases)
+        grants = db.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.account_id.in_(payers.values()), CreditLedgerEntry.entry_type == "grant",
+            CreditLedgerEntry.source_type.in_(("purchase_package", "purchase_gift")),
+        )).all()
+        assert len(grants) == 4
+        assert {item.source_key for item in grants} == {str(item.id) for item in purchases}
+        assert all(sum(item.amount_units for item in grants if item.source_key == str(order.id)) == 1_107_500
+                   for order in purchases)
