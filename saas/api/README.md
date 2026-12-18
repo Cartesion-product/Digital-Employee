@@ -143,6 +143,14 @@ API 单测命令为 `uv run --locked --env-file .env python -m pytest -q tests/t
 
 M19a 专项命令为 `uv run --locked --env-file .env python -m pytest -q tests/test_fulfillment.py tests/test_orders.py tests/test_health.py`。开发环境升级后执行 `uv run --locked --env-file .env alembic current` 和 `uv run --locked --env-file .env alembic check`。
 
+### 退款人工核对与冲正
+
+迁移 `0020_refund_review` 新增 `purchase_refund_reviews`。运营人员使用 `POST /api/v1/ops/refunds` 登记已由外部渠道提供的退款编号和金额，使用 `GET /api/v1/ops/refunds` 查询队列，使用 `POST /api/v1/ops/refunds/{review_id}/resolve` 选择 `confirm` 或 `reject`。这些接口只接受平台运营 Bearer 会话。相同渠道编号和相同内容可重放，内容冲突返回 409。
+
+系统仅在运营确认全额退款、订单商品是积分包、币种与金额匹配，且积分批次完全未消费或预占时，才追加全额 `reversal` 流水。多批次冲正使用一个数据库事务。待核对期间 worker 跳过订单履约和会员周期赠分，驳回后继续扫描。部分退款、月会员、已消费或预占积分、未知结算和发放不完整均保持 `review`，不自动撤回权益。`/ops/refunds` 提供同源页面和 CSRF 防护。每个动作写入运营审计，解析记录只保存规范化业务字段，不保存支付鉴权头。
+
+专项验证命令为 `uv run --locked --env-file .env python -m pytest -q tests/test_refunds.py`，覆盖重复登记和编号冲突、履约暂停与恢复、双批次并发冲正、会员和部分退款保留、预占与消费拦截，以及运营页面。真实支付退款渠道和正式退款政策仍待 M23 与业务确认。
+
 ### 运营商品目录
 
 桌面联调入口为[套餐与积分包](http://127.0.0.1:8012/ops/products)。升级数据库后重启本地 API，确认 `/health/ready` 就绪。用运营账号保存草稿，确认价格、积分及适用空间后再发布。修改在售商品会生成新草稿。联调不预置正式商品和价格。隔离验证使用 `uv run --locked --env-file .env python -m pytest -q tests/test_products.py`。

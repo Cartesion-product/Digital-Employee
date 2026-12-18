@@ -221,7 +221,17 @@ Web 账号页 `/account/credits` 显示个人账户。选择 `/account/credits?t
 
 API `GET /api/v1/memberships` 读取个人账户或通过 `tenant_id` 读取当前有 `tenant.purchase` 权限的企业订阅。`POST /api/v1/memberships/{subscription_id}/cancel` 可关闭续期。个人订阅只有原购买者可取消；企业共享订阅由当前有购买权限的企业管理员管理，服务端每次重新验证。成功支付的事件由 API lifespan worker 每 5 秒扫描一次。启用环境变量 `SAAS_FULFILLMENT_WORKER=1` 后启动 worker；本机 `start-desktop.cmd` 会自动设置。`GET /health/fulfillment` 返回 `enabled` 或 `disabled`，`/health/ready` 仍检查数据库和迁移头。
 
-账号 `/account/orders` 展示当前会员、账期期限、月赠到账状态和关闭续期操作。购买详情显示其对应周期，即使这是较早期续费。运营 `/ops/orders` 沿用每笔订单的发放状态。退款冲正未启用。规则确定前不得通过公开接口自动撤回已使用积分，后续 M19b 进入人工核对。
+账号 `/account/orders` 展示当前会员、账期期限、月赠到账状态和关闭续期操作。购买详情显示其对应周期，即使这是较早期续费。运营 `/ops/orders` 沿用每笔订单的发放状态。规则确定前不得通过公开接口自动撤回已使用积分，后续 M19b 进入人工核对。
+
+### M19b 退款人工核对与幂等冲正 · 迁移 `0020_refund_review`
+
+`purchase_refund_reviews` 以 `(channel, external_refund_id)` 唯一保存运营登记的退款渠道、外部编号、金额、币种、原因、解析后的业务字段、当前状态、尝试次数和处理请求号。重复提交相同内容返回同一记录，编号用于不同订单、金额或币种时返回冲突。状态为 `review`、`credits_reversed` 或 `rejected`，没有支付渠道凭据，也不代表系统已经向外部渠道退款。
+
+平台运营使用 Bearer API `POST /api/v1/ops/refunds` 登记，`GET /api/v1/ops/refunds` 按状态、订单和游标查询，`GET /api/v1/ops/refunds/{id}` 查看详情，`POST /api/v1/ops/refunds/{id}/resolve` 提交 `confirm` 或 `reject`。同源运营页面为 `/ops/refunds`，订单查询页提供入口。每次登记、驳回和冲正都写入 `audit_events`，原登记请求号和处理请求号分别保存。
+
+登记处于 `review` 时，履约 worker 不领取该订单的待发放事件，也不发放关联的会员周期赠分。驳回后待发放事件恢复扫描。运营确认渠道已全额退款时，只有积分包且订单金额、币种完全匹配，且所有包内和赠送批次均尚未消费、预占或部分发放，才在同一事务中对每个原始 grant 调用 `reverse_grant`。重复确认按退款案例和原流水的幂等键返回原结果。积分批次已消费、仍有预占或未知结算，发放数据不完整，部分退款和会员退款均保留 `review`，记录失败原因并不撤回权益。未发放的积分包在确认后转为不可重试的履约核对状态。
+
+该阶段不接入真实支付渠道，不自动判断渠道事实。正式退款策略、部分退款权益、会员撤销和外部支付回调仍留给 M23 及业务确认。
 
 ### 会员和订单
 

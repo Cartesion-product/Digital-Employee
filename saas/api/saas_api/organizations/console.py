@@ -53,6 +53,7 @@ OPS = {
     "calls": ("模型调用", "calls"),
     "products": ("套餐与积分包", "products"),
     "orders": ("支付订单", "audit"),
+    "refunds": ("退款核对", "audit"),
     "audit": ("运营审计", "audit"),
 }
 ENTERPRISE = {
@@ -181,7 +182,7 @@ def shell(
         if tenant_id
         else {
             "平台管理": ("tenants", "users"),
-            "运营管理": ("models", "calls", "products", "orders", "audit"),
+            "运营管理": ("models", "calls", "products", "orders", "refunds", "audit"),
         }
     )
     if status == 403:

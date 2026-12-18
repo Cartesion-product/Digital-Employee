@@ -148,6 +148,11 @@ def _history(rows, *, operator=False):
                 f'<a class="button" href="{_path(order.tenant_id, order.id)}">查看订单</a>'
                 + detail
             )
+        else:
+            detail = (
+                f'<a class="button" href="/ops/refunds?order_id={order.id}">退款核对</a>'
+                + detail
+            )
         who = f"{escape(email)}<br>" if operator else ""
         item = ProductView.model_validate(order.snapshot)
         body += (

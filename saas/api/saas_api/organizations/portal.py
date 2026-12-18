@@ -58,6 +58,9 @@ AUDIT_LABELS = {
     "product.revised": "创建商品新版本",
     "product.published": "发布商品版本",
     "product.disabled": "下架商品版本",
+    "refund.review.opened": "登记退款核对",
+    "refund.review.reversed": "确认退款并冲正积分",
+    "refund.review.rejected": "驳回退款核对",
 }
 OPERATION_ERRORS = {
     "invalid_request": "请核对企业名称与管理员邮箱。",
@@ -77,6 +80,11 @@ OPERATION_ERRORS = {
     "reservation_unavailable": "积分预占记录不可用，请保留当前状态并检查调用详情。",
     "rate_snapshot_missing": "缺少这次请求的费率快照，当前未结算。",
     "vault_unavailable": "无法读取原文，请检查服务端数据加密密钥。",
+    "refund_external_conflict": "渠道退款编号已经用于另一笔退款记录。",
+    "partial_refund_requires_review": "部分退款只能保留人工核对状态，系统不会自动撤销积分。",
+    "membership_refund_requires_review": "会员退款需要人工核对，系统不会自动撤销会员或周期赠分。",
+    "refund_fulfillment_inconsistent": "发放数据无法确认完整，系统不会自动撤销积分。",
+    "credit_already_consumed": "积分批次已经消费、预占或无法完整冲正。",
 }
 
 

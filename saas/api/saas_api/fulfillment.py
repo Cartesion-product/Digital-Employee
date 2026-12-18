@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.exc import DataError, IntegrityError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
@@ -16,6 +16,7 @@ from .membership_models import MembershipCreditCycle, MembershipSubscription
 from .order_models import FulfillmentEvent, PurchaseOrder
 from .orders import ProductView
 from .organizations.management import get_tenant, require_member
+from .refund_models import PurchaseRefundReview
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +206,15 @@ def _claim_order(session_factory, order_id: UUID, now: datetime) -> bool:
                 raise ApiError(
                     409, "payment_not_confirmed", "发放事件没有已确认的支付。"
                 )
+            if db.scalar(
+                select(
+                    exists().where(
+                        PurchaseRefundReview.order_id == order.id,
+                        PurchaseRefundReview.status == "review",
+                    )
+                )
+            ):
+                return False
             _fulfill_order(db, order, now)
             event.status = "issued"
             event.attempts += 1
@@ -294,6 +304,15 @@ def _issue_due_cycle(session_factory, cycle_id: UUID, now: datetime) -> bool:
         )
         if cycle is None:
             return False
+        if db.scalar(
+            select(
+                exists().where(
+                    PurchaseRefundReview.order_id == cycle.order_id,
+                    PurchaseRefundReview.status == "review",
+                )
+            )
+        ):
+            return False
         if cycle.subscription_id != subscription.id:
             raise ApiError(409, "membership_cycle_conflict", "会员周期发生变化。")
         _grant_cycle(db, subscription, cycle, now)
@@ -334,6 +353,10 @@ def process_pending_fulfillment(
             .where(
                 FulfillmentEvent.status == "pending",
                 PurchaseOrder.payment_status == "paid",
+                ~exists().where(
+                    PurchaseRefundReview.order_id == FulfillmentEvent.order_id,
+                    PurchaseRefundReview.status == "review",
+                ),
             )
             .order_by(FulfillmentEvent.created_at, FulfillmentEvent.order_id)
             .limit(limit)
@@ -345,6 +368,10 @@ def process_pending_fulfillment(
             .where(
                 MembershipCreditCycle.status == "scheduled",
                 MembershipCreditCycle.period_start <= current,
+                ~exists().where(
+                    PurchaseRefundReview.order_id == MembershipCreditCycle.order_id,
+                    PurchaseRefundReview.status == "review",
+                ),
             )
             .order_by(MembershipCreditCycle.period_start, MembershipCreditCycle.id)
             .limit(limit)
