@@ -293,7 +293,7 @@ M23a 在不改变平台目录和桌面权限边界的前提下，使用运营端
 
 [`test_recovery_mail.py`](../api/tests/test_recovery_mail.py) 创建短期本地证书，并将其作为受信 CA 验证 STARTTLS、AUTH 顺序和实际 SMTP 投递；也验证凭据必须成对设置以及认证 relay 禁止明文传输。该测试证明客户端协议和配置边界，不证明供应商接收、域名认证或收件箱投递。真实 SMTP provider 尚待授权配置并从收件箱验证找回密码与企业邀请。
 
-M23b1 阶段回归记录为 `43 passed, 1 skipped`。唯一跳过项是 `tests/test_connector_agent.py`，本轮没有设置 `SAAS_AGENT_PYTHON`，因此未运行跨运行时 Agent 验收。定向复跑恢复邮件、订单、退款、Connector 授权、Connector Agent 和 M24 发布演练相关测试为 `23 passed, 1 skipped`，原因相同。该跳过项与真实模型供应商测试无关。
+M23b1 首次阶段回归记录为 `43 passed, 1 skipped`，当时唯一跳过项是未设置 `SAAS_AGENT_PYTHON` 的 `tests/test_connector_agent.py`。随后设置本机桌面 Agent Python，重跑恢复邮件、账号恢复、企业邀请、订单、退款、Connector 授权、Connector Agent 和 M24 发布演练 8 个测试文件，结果为 `37 passed`，没有跳过项。该组结果使用本地隔离服务，不代表真实邮件、支付或客户 MCP 供应商验收。
 
 M23b2 仍需分别获得邮件 relay、支付通知与退款沙箱、客户 MCP 测试端点及授权凭据。已有支付、退款、MCP 的隔离回归可复用，不能作为这些外部服务已联通的证据。
 
