@@ -45,12 +45,20 @@ def test_empty_database_migrates_and_rechecks_revision(empty_database: URL):
             )
             assert created_at is not None
 
+        command.upgrade(config, "0020_refund_review")
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO model_rates (id, model_id, revision, input_points, output_points, created_at) "
+                "SELECT gen_random_uuid(), id, revision, 1, 2, '2025-01-03T08:30:00+08:00' "
+                "FROM platform_models WHERE is_default"
+            ))
         command.upgrade(config, "head")
         command.upgrade(config, "head")
         command.check(config)
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == head
             assert connection.scalar(text("SELECT id FROM users")) == user_id
+            assert connection.scalar(text("SELECT effective_at = created_at FROM model_rates"))
 
         response = client.get("/health/ready")
         assert response.status_code == 200

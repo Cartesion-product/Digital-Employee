@@ -53,6 +53,8 @@ AUDIT_LABELS = {
     "model.renamed": "修改模型名称",
     "model.configured": "更新模型配置",
     "model.call_viewed": "查看模型调用原文",
+    "model.call_usage_reconciled": "按核实用量结算模型调用",
+    "model.call_reservation_released": "确认未发送并释放预占",
     "product.created": "创建商品草稿",
     "product.draft_updated": "编辑商品草稿",
     "product.revised": "创建商品新版本",
@@ -61,6 +63,7 @@ AUDIT_LABELS = {
     "refund.review.opened": "登记退款核对",
     "refund.review.reversed": "确认退款并冲正积分",
     "refund.review.rejected": "驳回退款核对",
+    "order.fulfillment_retried": "重试订单权益发放",
 }
 OPERATION_ERRORS = {
     "invalid_request": "请核对企业名称与管理员邮箱。",
@@ -84,6 +87,14 @@ OPERATION_ERRORS = {
     "partial_refund_requires_review": "部分退款只能保留人工核对状态，系统不会自动撤销积分。",
     "membership_refund_requires_review": "会员退款需要人工核对，系统不会自动撤销会员或周期赠分。",
     "refund_fulfillment_inconsistent": "发放数据无法确认完整，系统不会自动撤销积分。",
+    "refund_review_pending": "订单在退款核对中或已退款，不能重试发放。",
+    "benefit_exists": "已有发放流水或会员周期，不能重复发放。",
+    "payment_not_confirmed": "缺少有效付款收据，不能重试发放。",
+    "review_reason_required": "请填写 1 至 300 字的核对说明。",
+    "preview_required": "请先预览并确认本次结算差额。",
+    "call_in_progress": "请求仍在进行中，结束前不能结算或释放预占。",
+    "fulfillment_not_retryable": "此订单不是待核对发放状态，不能重复重试。",
+    "order_not_found": "找不到此订单或发放记录。",
     "credit_already_consumed": "积分批次已经消费、预占或无法完整冲正。",
 }
 
@@ -94,6 +105,8 @@ def problem(exc: ApiError, *, target="ops"):
     fallback = "当前账号没有平台运营权限。" if exc.status == 403 else "操作未完成，请重试。"
     message = OPERATION_ERRORS.get(exc.code, fallback)
     back = '<a href="/account">返回账号设置</a>' if exc.status == 403 else '<a href="/ops/tenants">返回企业列表</a>'
+    if target in {"reconciliation", "calls"} and exc.status != 403:
+        back = '<a href="/ops/reconciliation">返回运营对账</a>'
     return shell("请求未完成", f'<p role="alert">{message}</p><p>{back}</p>', exc.status)
 
 

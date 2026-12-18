@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -65,8 +66,53 @@ class PaymentReceipt(Base):
         Index("ix_payment_receipts_order", "order_id"),
     )
     event_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    request_id: Mapped[str | None] = mapped_column(String(32))
     order_id: Mapped[UUID] = mapped_column(ForeignKey("purchase_orders.id"))
     result: Mapped[str] = mapped_column(String(16))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class PaymentReplay(Base):
+    __tablename__ = "payment_receipt_replays"
+    __table_args__ = (CheckConstraint("repeats > 0", name="ck_payment_replays_positive"),)
+
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("payment_receipts.event_id"), primary_key=True)
+    repeats: Mapped[int] = mapped_column(BigInteger)
+    request_id: Mapped[str] = mapped_column(String(32))
+    last_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PaymentCallbackFailure(Base):
+    __tablename__ = "payment_callback_failures"
+    __table_args__ = (
+        CheckConstraint(
+            "result IN ('paid','cancelled')",
+            name="ck_payment_callback_failure_result",
+        ),
+        CheckConstraint(
+            "amount > 0 AND currency ~ '^[A-Z]{3}$'",
+            name="ck_payment_callback_failure_amount",
+        ),
+        CheckConstraint(
+            "outcome_code IN ('payment_not_found','payment_mismatch','event_conflict')",
+            name="ck_payment_callback_failure_outcome",
+        ),
+        Index("ix_payment_callback_failures_time", "received_at", "id"),
+        Index("ix_payment_callback_failures_order", "order_id", "received_at"),
+        Index("ix_payment_callback_failures_event", "event_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    event_id: Mapped[UUID] = mapped_column(Uuid)
+    order_id: Mapped[UUID] = mapped_column(Uuid)
+    payment_id: Mapped[UUID] = mapped_column(Uuid)
+    result: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    currency: Mapped[str] = mapped_column(String(3))
+    outcome_code: Mapped[str] = mapped_column(String(48))
+    request_id: Mapped[str] = mapped_column(String(32))
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

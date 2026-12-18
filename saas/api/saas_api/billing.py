@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_CEILING
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .catalog import ModelRate, PlatformModel
 from .credits import POINT_SCALE
@@ -34,11 +34,11 @@ def _rate_units(value: Decimal) -> int:
     return int(scaled.to_integral_value(rounding=ROUND_CEILING))
 
 
-def latest_rate(db, model: PlatformModel) -> ModelRate | None:
+def latest_rate(db, model: PlatformModel, *, at=None) -> ModelRate | None:
     return db.scalar(
         select(ModelRate)
-        .where(ModelRate.model_id == model.id)
-        .order_by(ModelRate.revision.desc(), ModelRate.id.desc())
+        .where(ModelRate.model_id == model.id, ModelRate.effective_at <= (at if at is not None else func.now()))
+        .order_by(ModelRate.effective_at.desc(), ModelRate.revision.desc())
         .limit(1)
     )
 

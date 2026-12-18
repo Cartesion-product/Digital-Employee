@@ -41,6 +41,7 @@ from .organizations.product_portal import product_portal_routes
 from .organizations.release_portal import release_portal
 from .organizations.resource_portal import resource_portal
 from .organizations.refund_portal import refund_portal_routes
+from .organizations.reconciliation_portal import reconciliation_routes
 from .organizations.routes import organization_routes
 from .tasks import task_routes
 
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes(auth, desktop))
     app.include_router(order_portal_routes(auth))
     app.include_router(refund_portal_routes(auth))
+    app.include_router(reconciliation_routes(auth))
     app.include_router(browser_routes(auth, desktop))
     invitations = Invitations(auth, RecoveryMail.from_env())
     tenants = PlatformTenants(auth, invitations)

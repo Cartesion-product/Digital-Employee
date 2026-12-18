@@ -1,9 +1,11 @@
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from saas_api.catalog import ModelRate, PlatformModel
+from saas_api.billing import latest_rate, plan
+from saas_api.catalog import BEIJING, ModelRate, PlatformModel
 from saas_api.organizations.models import AuditEvent
 from test_auth import error
 from test_enterprise_members import web_login
@@ -59,6 +61,40 @@ def test_operator_controls_catalog_and_rates(auth_client, organization):
     denied = client.post(f"/api/v1/tasks/{task['task_id']}/chat/completions", headers=headers,
                          json={"model": "deepseek-v4.1-flash", "messages": [{}]})
     error(denied, 422, "model_denied")
+
+def test_scheduled_rate_uses_beijing_time_and_preserves_inflight_charges(auth_client, organization):
+    engine, *_ = organization
+    web_login(auth_client, "operator@example.com")
+    csrf = hidden(auth_client.get("/ops/models"), "csrf")
+    with Session(engine) as db:
+        model = db.scalar(select(PlatformModel).where(PlatformModel.is_default))
+        path = f"/ops/models/{model.id}"
+    now = datetime.now(BEIJING)
+    activation = (now + timedelta(days=1)).replace(second=0, microsecond=0)
+    scheduled = activation.strftime("%Y-%m-%dT%H:%M")
+    form = {"csrf": csrf, "revision": model.revision, "input_points": "1", "output_points": "2"}
+    assert auth_client.post(path + "/rates", data={**form, "effective_at": ""}).status_code == 200
+    with Session(engine) as db:
+        snapshot = plan(db, model, b"{}")
+    form.update(revision=model.revision + 1, input_points="11", effective_at=scheduled)
+    for bad in ("not-a-date", "2020-01-01T10:00"):
+        assert auth_client.post(path + "/rates", data={**form, "effective_at": bad}).status_code == 422
+    preview = auth_client.post(path + "/preview", data=form)
+    assert hidden(preview, "effective_at") == scheduled and "北京时间" in preview.text
+    result = auth_client.post(path + "/rates", data=form)
+    assert "待生效" in result.text and "1.0000 / 2.0000" in result.text
+    assert auth_client.post(path + "/rates", data=form).status_code == 409
+    with Session(engine) as db:
+        assert plan(db, model, b"{}") == snapshot
+        assert latest_rate(db, model, at=activation - timedelta(microseconds=1)).input_points == 1
+        assert latest_rate(db, model, at=activation).input_points == 11
+        assert snapshot.input_rate_units == 10000
+    form.update(revision=model.revision + 2, input_points="13")
+    assert auth_client.post(path + "/rates", data=form).status_code == 200
+    with Session(engine) as db:
+        assert latest_rate(db, model, at=activation).input_points == 13
+        assert plan(db, model, b"{}") == snapshot
+
 
 def test_employee_limits_apply_to_bound_task_and_not_personal_space(auth_client, organization):
     client = auth_client

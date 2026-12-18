@@ -10,10 +10,10 @@ from sqlalchemy.orm import sessionmaker
 
 from .auth.schemas import Account
 from .credits import grant_credits, units_to_points
-from .credits_models import CreditAccount
+from .credits_models import CreditAccount, CreditLedgerEntry
 from .errors import ApiError
 from .membership_models import MembershipCreditCycle, MembershipSubscription
-from .order_models import FulfillmentEvent, PurchaseOrder
+from .order_models import FulfillmentEvent, PaymentReceipt, PurchaseOrder
 from .orders import ProductView
 from .organizations.management import get_tenant, require_member
 from .refund_models import PurchaseRefundReview
@@ -184,9 +184,51 @@ def _record_failure(
         logger.exception("Could not record a failed order fulfillment")
 
 
+def blocked_by_refund(order_id):
+    return exists().where(
+        PurchaseRefundReview.order_id == order_id,
+        PurchaseRefundReview.status.in_(("review", "credits_reversed")),
+    )
+
+
+def paid_receipt(order_id):
+    return exists().where(PaymentReceipt.order_id == order_id, PaymentReceipt.result == "paid")
+
+
+def retry_fulfillment(db, order_id: UUID) -> None:
+    """Requeue only a reviewed, paid order without any delivered benefits."""
+    order = db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id).with_for_update())
+    event = db.get(FulfillmentEvent, order_id, with_for_update=True, populate_existing=True)
+    if order is None or event is None:
+        raise ApiError(404, "order_not_found", "找不到此订单或发放记录。")
+    if event.status != "review" or order.payment_status != "paid":
+        raise ApiError(409, "fulfillment_not_retryable", "订单不在待核对状态。")
+    if event.last_error == "refunded_before_fulfillment" or db.scalar(select(blocked_by_refund(order.id))):
+        raise ApiError(409, "refund_review_pending", "退款核对中或已退款，禁止发放。")
+    if not db.scalar(select(paid_receipt(order.id))):
+        raise ApiError(409, "payment_not_confirmed", "未找到有效付款收据。")
+    issued = exists().where(
+        CreditLedgerEntry.account_id == order.account_id,
+        CreditLedgerEntry.source_type.in_(("purchase_gift", "purchase_package")),
+        CreditLedgerEntry.source_key == str(order.id),
+    )
+    if db.scalar(select(issued | exists().where(MembershipCreditCycle.order_id == order.id))):
+        raise ApiError(409, "benefit_exists", "订单已有发放记录。")
+    event.status = "pending"
+    event.updated_at = datetime.now(UTC)
+
+
 def _claim_order(session_factory, order_id: UUID, now: datetime) -> bool:
     try:
         with session_factory.begin() as db:
+            # Refunds, manual retry and the worker lock the order before its event.
+            order = db.scalar(
+                select(PurchaseOrder)
+                .where(PurchaseOrder.id == order_id)
+                .with_for_update(skip_locked=True)
+            )
+            if order is None:
+                return False
             event = db.scalar(
                 select(FulfillmentEvent)
                 .where(
@@ -197,23 +239,11 @@ def _claim_order(session_factory, order_id: UUID, now: datetime) -> bool:
             )
             if event is None:
                 return False
-            order = db.scalar(
-                select(PurchaseOrder)
-                .where(PurchaseOrder.id == order_id)
-                .with_for_update()
-            )
-            if order is None or order.payment_status != "paid":
+            if order.payment_status != "paid" or not db.scalar(select(paid_receipt(order.id))):
                 raise ApiError(
                     409, "payment_not_confirmed", "发放事件没有已确认的支付。"
                 )
-            if db.scalar(
-                select(
-                    exists().where(
-                        PurchaseRefundReview.order_id == order.id,
-                        PurchaseRefundReview.status == "review",
-                    )
-                )
-            ):
+            if db.scalar(select(blocked_by_refund(order.id))):
                 return False
             _fulfill_order(db, order, now)
             event.status = "issued"
@@ -304,14 +334,7 @@ def _issue_due_cycle(session_factory, cycle_id: UUID, now: datetime) -> bool:
         )
         if cycle is None:
             return False
-        if db.scalar(
-            select(
-                exists().where(
-                    PurchaseRefundReview.order_id == cycle.order_id,
-                    PurchaseRefundReview.status == "review",
-                )
-            )
-        ):
+        if db.scalar(select(blocked_by_refund(cycle.order_id))):
             return False
         if cycle.subscription_id != subscription.id:
             raise ApiError(409, "membership_cycle_conflict", "会员周期发生变化。")
@@ -353,10 +376,7 @@ def process_pending_fulfillment(
             .where(
                 FulfillmentEvent.status == "pending",
                 PurchaseOrder.payment_status == "paid",
-                ~exists().where(
-                    PurchaseRefundReview.order_id == FulfillmentEvent.order_id,
-                    PurchaseRefundReview.status == "review",
-                ),
+                ~blocked_by_refund(FulfillmentEvent.order_id),
             )
             .order_by(FulfillmentEvent.created_at, FulfillmentEvent.order_id)
             .limit(limit)
@@ -368,10 +388,7 @@ def process_pending_fulfillment(
             .where(
                 MembershipCreditCycle.status == "scheduled",
                 MembershipCreditCycle.period_start <= current,
-                ~exists().where(
-                    PurchaseRefundReview.order_id == MembershipCreditCycle.order_id,
-                    PurchaseRefundReview.status == "review",
-                ),
+                ~blocked_by_refund(MembershipCreditCycle.order_id),
             )
             .order_by(MembershipCreditCycle.period_start, MembershipCreditCycle.id)
             .limit(limit)

@@ -21,8 +21,10 @@ from .orders import (
     checkout,
     history,
     owned_order,
+    record_rejected_payment,
     receive_payment,
     simulate,
+    verify_payment,
 )
 
 
@@ -67,6 +69,7 @@ def order_routes(auth: AuthService) -> APIRouter:
 
     @router.post("/orders/{order_id}/test-payment", response_model=OrderView)
     def test_payment(
+        request: Request,
         actor: Identity,
         order_id: UUID,
         result: Literal["paid", "cancelled"],
@@ -74,13 +77,19 @@ def order_routes(auth: AuthService) -> APIRouter:
     ):
         with auth.sessions.begin() as db:
             return OrderView.model_validate(
-                simulate(db, actor, tenant_id, order_id, result)
+                simulate(db, actor, tenant_id, order_id, result, request.state.request_id)
             )
 
-    def confirm(payload: bytes, signature: str):
-        with auth.sessions.begin() as db:
-            order = receive_payment(db, payload, signature)
-            return {"id": order.id, "payment_status": order.payment_status}
+    def confirm(payload: bytes, signature: str, request_id: str):
+        notice = verify_payment(payload, signature)
+        try:
+            with auth.sessions.begin() as db:
+                order = receive_payment(db, notice, request_id)
+                return {"id": order.id, "payment_status": order.payment_status}
+        except ApiError as exc:
+            with auth.sessions.begin() as db:
+                record_rejected_payment(db, notice, exc.code, request_id)
+            raise
 
     @router.post("/payments/test/callback")
     async def callback(
@@ -91,6 +100,8 @@ def order_routes(auth: AuthService) -> APIRouter:
             if len(payload) + len(chunk) > 8192:
                 raise ApiError(413, "invalid_payment", "支付通知过长。")
             payload.extend(chunk)
-        return await run_in_threadpool(confirm, bytes(payload), x_payment_signature)
+        return await run_in_threadpool(
+            confirm, bytes(payload), x_payment_signature, request.state.request_id
+        )
 
     return router

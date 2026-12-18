@@ -150,7 +150,8 @@ def _history(rows, *, operator=False):
             )
         else:
             detail = (
-                f'<a class="button" href="/ops/refunds?order_id={order.id}">退款核对</a>'
+                f'<a href="/ops/reconciliation?q={order.id}">查看对账</a> · '
+                f'<a href="/ops/refunds?order_id={order.id}">退款核对</a>'
                 + detail
             )
         who = f"{escape(email)}<br>" if operator else ""
@@ -330,7 +331,7 @@ def order_portal_routes(auth: AuthService) -> APIRouter:
 
     def settle(request, order_id, tenant_id, result):
         with auth.sessions.begin() as db:
-            simulate(db, identity(request), tenant_id, order_id, result)
+            simulate(db, identity(request), tenant_id, order_id, result, request.state.request_id)
         return RedirectResponse(
             _path(tenant_id, order_id), status_code=303, headers=HEADERS
         )

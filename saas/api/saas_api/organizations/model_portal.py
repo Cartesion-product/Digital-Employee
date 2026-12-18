@@ -7,12 +7,12 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
 from ..auth.browser import BROWSER_COOKIE, HEADERS, SESSION_COOKIE, browser_cookie, field, form, posted
 from ..auth.service import AuthService
-from ..catalog import ModelChange, ModelRate, PlatformModel, Rate, Rename, manage
+from ..catalog import BEIJING, ModelChange, ModelRate, PlatformModel, Rate, Rename, manage
 from ..errors import ApiError
 from ..inference import forward, prepare
 from ..tasks import PersonalSpace, StartTask, start_task
@@ -26,7 +26,7 @@ def hidden(key, value):
     return field(key, "", "hidden", str(value))
 
 
-def model_row(model, rates, csrf):
+def model_row(model, rates, csrf, now):
     path = f"{ROOT}/{model.id}"
     revision = hidden("revision", model.revision)
     label = escape(model.label)
@@ -41,22 +41,28 @@ def model_row(model, rates, csrf):
     )
     edit = f'<a class="button" href="{path}/edit">编辑配置</a>'
     trial = form(f"{path}/test", csrf, revision, "确认试运行")
-    current = rates[0] if rates else None
+    current = next((rate for rate in rates if rate.effective_at <= now), None)
     inputs = "".join(
         f'<label>{title}积分<input type="number" name="{key}" min="0" step="0.0001" required '
         f'value="{getattr(current, key) if current else ""}"></label>'
         for key, title in (("input_points", "输入"), ("output_points", "输出"))
     )
+    inputs += ('<label>生效时间（北京时间）<input type="datetime-local" name="effective_at">'
+               '<small>留空立即生效。已排期版本仍会按时生效。</small></label>')
     preview = form(f"{path}/preview", csrf, revision + inputs, "预览积分")
     history = "".join(
-        f'<p>v{rate.revision} · {rate.created_at:%Y-%m-%d %H:%M} UTC<br>输入 {rate.input_points} · 输出 {rate.output_points}</p>'
+        f'<p>v{rate.revision} · {"当前生效" if rate is current else "待生效" if rate.effective_at > now else "历史版本"}'
+        f'<br>{rate.effective_at.astimezone(BEIJING):%Y-%m-%d %H:%M:%S} 北京时间'
+        f'<br>输入 {rate.input_points} · 输出 {rate.output_points}</p>'
         for rate in rates
     )
+    scheduled = [rate for rate in rates if rate.effective_at > now]
+    upcoming = f'<code>下次生效 {scheduled[-1].effective_at.astimezone(BEIJING):%m-%d %H:%M} 北京时间</code>' if scheduled else ""
     return (
         f'<tr><td>{label}<code>{escape(model.code)}</code></td>'
         f'<td>{escape(model.provider)}<code>{escape(model.upstream_model)}</code></td><td>{status}</td>'
         f'<td>{f"{current.input_points} / {current.output_points}" if current else "未配置"}'
-        f'<details><summary>设置费率</summary>{preview}{history}</details></td>'
+        f'{upcoming}<details><summary>设置费率</summary>{preview}{history}</details></td>'
         f'<td><div class="inline-actions">{edit}{controls}</div>'
         f'<div class="inline-actions"><details><summary>试运行</summary>'
         f'<p>使用已保存的配置发送一次简短请求，可能产生上游费用。</p>{trial}</details>'
@@ -87,9 +93,10 @@ def model_routes(auth: AuthService) -> APIRouter:
                     PlatformModel.is_default.desc(), PlatformModel.active.desc(), PlatformModel.code
                 )).all()
                 history = {}
-                for rate in db.scalars(select(ModelRate).order_by(ModelRate.revision.desc())):
+                now = db.scalar(select(func.now()))
+                for rate in db.scalars(select(ModelRate).order_by(ModelRate.effective_at.desc(), ModelRate.revision.desc())):
                     history.setdefault(rate.model_id, []).append(rate)
-                rows = "".join(model_row(m, history.get(m.id, []), csrf) for m in models
+                rows = "".join(model_row(m, history.get(m.id, []), csrf, now) for m in models
                                if q.strip().casefold() in " ".join((m.code, m.label, m.provider, m.upstream_model)).casefold())
                 active = sum(m.active for m in models)
         except ApiError as exc:
@@ -104,7 +111,7 @@ def model_routes(auth: AuthService) -> APIRouter:
             '<div class="table-wrap"><table><thead><tr><th>模型名称 / 平台标识</th><th>服务商 / 上游模型</th><th>供应状态</th>'
             '<th>输入 / 输出积分</th><th>管理</th></tr></thead>'
             f'<tbody>{rows or "<tr><td colspan=5>没有匹配的模型</td></tr>"}</tbody></table></div>'
-            '<p class="quiet">费率单位为积分 / 百万 Token。当前只保存规则版本，暂不扣费。</p></section>',
+            '<p class="quiet">按每百万 Token 设置积分。新请求使用当时生效的费率，在途请求按原版本结算。</p></section>',
             active="models", email=actor.email,
             description="管理模型接入、推理参数和积分费率。企业可在上架范围内分配使用权限。",
         )
@@ -186,7 +193,7 @@ def model_routes(auth: AuthService) -> APIRouter:
         try:
             body = schema.model_validate(values)
         except ValidationError:
-            raise ApiError(422, "invalid_model", "请检查标识、名称和非负费率。费率最多保留四位小数。") from None
+            raise ApiError(422, "invalid_model", "请检查模型信息、非负费率和生效时间。费率最多保留四位小数。") from None
         with auth.sessions.begin() as db:
             if operation == "preview":
                 require_operator(db, actor.id)
@@ -194,12 +201,17 @@ def model_routes(auth: AuthService) -> APIRouter:
                 if not model or model.revision != body.revision:
                     raise ApiError(409, "model_changed", "模型已变更，请刷新后重试。")
                 estimate = (body.input_points * 10000 + body.output_points * 2000) / 1000000
+                activation = body.activation_label(db)
+                fields = body.model_dump(exclude={"effective_at"})
+                if body.effective_at:
+                    fields["effective_at"] = body.effective_at.strftime("%Y-%m-%dT%H:%M")
                 confirm = form(f"{ROOT}/{model_id}/rates", request.cookies[BROWSER_COOKIE],
-                               "".join(hidden(k, v) for k, v in body.model_dump().items()), "保存费率版本")
+                               "".join(hidden(k, v) for k, v in fields.items()), "保存费率版本")
                 return shell("积分预览", f'<section><h2>{escape(model.label)}</h2>'
                              f'<p>每百万 Token 输入 {body.input_points}，输出 {body.output_points} 积分。</p>'
                              f'<p>输入 10,000 Token，输出 2,000 Token，预计 <strong>{estimate:f} 积分</strong>。</p>'
-                             f'<p>保存后保留历史版本，暂不扣费。</p>{confirm}<a href="{ROOT}">取消</a></section>',
+                             f'<p>{activation}。只影响生效后的新请求。同一时间以最新版本为准。</p>'
+                             f'{confirm}<a href="{ROOT}">取消</a></section>',
                              active="models", email=actor.email)
             manage(db, actor.id, request.state.request_id, model_id, body)
         return RedirectResponse(ROOT, status_code=303, headers=HEADERS)

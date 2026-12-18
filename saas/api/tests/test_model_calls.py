@@ -331,6 +331,14 @@ def test_model_call_reserves_and_settles_personal_credits(auth_client, organizat
         assert account.balance_units == 999998
 
     web_login(client, "operator@example.com")
+    reconciliation = client.get("/ops/reconciliation", params={"q": str(failed_ref)})
+    assert reconciliation.status_code == 200
+    assert str(failed_ref) in reconciliation.text and str(task) in reconciliation.text
+    assert "用量待核对" in reconciliation.text and "预占" in reconciliation.text
+    assert "remote-id-5" in client.get(
+        "/ops/reconciliation", params={"q": "remote-id-5"}
+    ).text
+    assert PROMPT not in reconciliation.text and KEY not in reconciliation.text
     detail = client.get(f"/ops/calls/{failed_ref}")
     assert detail.status_code == 200 and "待核对的积分预占" in detail.text
     csrf = hidden(detail, "csrf")
@@ -342,8 +350,13 @@ def test_model_call_reserves_and_settles_personal_credits(auth_client, organizat
         failed_call = db.get(ModelCall, failed_ref)
         reservation = db.get(CreditReservation, failed_call.reservation_id)
         assert failed_call.billing_state == "unknown" and reservation.status == "unknown"
-    reconciled = client.post(f"/ops/calls/{failed_ref}/reconcile", data={
+    preview = client.post(f"/ops/calls/{failed_ref}/preview", data={
         "csrf": csrf, "input_tokens": "130", "output_tokens": "15",
+    })
+    assert preview.status_code == 200 and "结算后释放" in preview.text and "锁定费率 v3" in preview.text
+    assert hidden(preview, "confirmed_units") == "2"
+    reconciled = client.post(f"/ops/calls/{failed_ref}/reconcile", data={
+        "csrf": csrf, "input_tokens": "130", "output_tokens": "15", "confirmed_units": hidden(preview, "confirmed_units"),
     }, follow_redirects=False)
     assert reconciled.status_code == 303, reconciled.text
     with Session(engine) as db:

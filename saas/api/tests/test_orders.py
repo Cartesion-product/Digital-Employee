@@ -12,7 +12,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from saas_api.app import create_app
-from saas_api.order_models import FulfillmentEvent, PaymentReceipt, PurchaseOrder
+from saas_api.order_models import (
+    FulfillmentEvent,
+    PaymentCallbackFailure,
+    PaymentReceipt,
+    PaymentReplay,
+    PurchaseOrder,
+)
 from saas_api.products import ProductChange, save_draft, publish_product
 from test_auth import credentials, bearer
 from test_invitations import hidden
@@ -178,7 +184,8 @@ def test_payment_validation_replay_and_restart(auth_client, organization, shop):
             saved["payment_status"] == "paid"
             and saved["fulfillment_status"] == "pending"
         )
-        assert callback(restarted, event).status_code == 200
+        replay = callback(restarted, event)
+        assert replay.status_code == 200
     with Session(engine) as db:
         assert list(db.scalars(select(FulfillmentEvent.order_id))) == [
             UUID(order["id"])
@@ -197,6 +204,30 @@ def test_payment_validation_replay_and_restart(auth_client, organization, shop):
             UUID(concurrent_paid["event_id"]),
             UUID(late_cancel["event_id"]),
         }
+        failures = db.scalars(
+            select(PaymentCallbackFailure).where(
+                PaymentCallbackFailure.order_id == UUID(order["id"])
+            )
+        ).all()
+        assert {item.outcome_code for item in failures} == {
+            "payment_mismatch",
+            "payment_not_found",
+            "event_conflict",
+        }
+        assert len(failures) == 4
+        assert all(item.request_id and item.amount > 0 for item in failures)
+        repeated = db.get(PaymentReplay, UUID(event["event_id"]))
+        assert repeated.repeats == 2 and repeated.request_id == replay.headers["X-Request-ID"]
+    web_login(client, "operator@example.com")
+    page = client.get("/ops/reconciliation", params={"q": order["id"]})
+    assert page.status_code == 200
+    assert "通知金额或币种与订单不符" in page.text
+    assert order["payment_id"] in page.text and "运营对账" in page.text
+    assert "X-Payment-Signature" not in page.text and "credential" not in page.text
+    for identifier in (event["event_id"], repeated.request_id, failures[0].request_id):
+        found = client.get("/ops/reconciliation", params={"q": identifier})
+        assert order["id"] in found.text and "重复 2 次" in found.text
+        assert event["event_id"] in found.text and repeated.request_id in found.text
     with pytest.raises(DBAPIError), Session(engine) as db, db.begin():
         db.execute(delete(PurchaseOrder).where(PurchaseOrder.id == UUID(order["id"])))
     with pytest.raises(DBAPIError), Session(engine) as db, db.begin():
@@ -219,6 +250,7 @@ def test_browser_purchase_cancel_and_operator_lookup(auth_client, organization, 
     assert "购买与订单" in web_login(client, "employee@example.com").text
     assert client.get(f"/account/orders?tenant_id={tenant}").status_code == 403
     assert client.get("/ops/orders").status_code == 403
+    assert client.get("/ops/reconciliation").status_code == 403
     catalog = client.get("/account/orders")
     data = {
         "csrf": hidden(catalog, "csrf"),

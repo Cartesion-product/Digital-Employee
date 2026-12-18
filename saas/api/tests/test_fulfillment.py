@@ -13,7 +13,8 @@ from saas_api.app import create_app
 from saas_api.credits_models import CreditAccount, CreditLedgerEntry, CreditLot
 from saas_api.membership_models import MembershipCreditCycle, MembershipSubscription
 from saas_api.order_models import FulfillmentEvent
-from saas_api.organizations.models import Membership
+from saas_api.refund_models import PurchaseRefundReview
+from saas_api.organizations.models import AuditEvent, Membership
 from saas_api.products import ProductChange, publish_product, save_draft
 from test_auth import credentials
 from test_invitations import hidden
@@ -199,6 +200,10 @@ def test_membership_first_period_scheduled_gift_cancel_and_expiry(
             )
         ) == 6_000_000
 
+    web_login(auth_client, "operator@example.com")
+    trace = auth_client.get("/ops/reconciliation", params={"q": str(second_cycle.credit_entry_id)})
+    assert second_order["id"] in trace.text and "会员第 2 期" in trace.text
+    assert first_order["id"] not in trace.text and "会员周期赠分" in trace.text
     web_login(auth_client, "employee@example.com")
     page = auth_client.get("/account/orders")
     assert "会员状态" in page.text and "本期赠送 300 积分 · 已发放" in page.text
@@ -283,6 +288,114 @@ def test_permanent_fulfillment_error_moves_to_manual_review(
         assert event and event.status == "review"
         assert event.attempts == 1 and event.last_error == "database_integrity_error"
     assert fulfillment.process_pending_fulfillment(sessionmaker(engine)) == 0
+
+
+def test_operator_retries_reviewed_fulfillment_once_from_reconciliation(
+    auth_client, organization, monkeypatch
+):
+    engine, accounts, *_ = organization
+    monkeypatch.setenv("SAAS_TEST_PAYMENT_KEY", token_hex(32))
+    monkeypatch.setenv("SAAS_TEST_PAYMENT_MODE", "1")
+    product_id = _product(engine, accounts, sku="operator-retry-test")
+    headers = _api_login(auth_client)
+    order = _paid_order(auth_client, headers, product_id)
+
+    def fail_permanently(*args, **kwargs):
+        raise IntegrityError("grant", {}, Exception("duplicate source"))
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(fulfillment, "grant_credits", fail_permanently)
+        assert fulfillment.process_pending_fulfillment(sessionmaker(engine)) == 0
+    order_id = UUID(order["id"])
+    with Session(engine) as db:
+        event = db.get(FulfillmentEvent, order_id)
+        assert event and event.status == "review"
+        assert event.last_error == "database_integrity_error"
+
+    web_login(auth_client, "operator@example.com")
+    page = auth_client.get("/ops/reconciliation", params={"q": order["id"]})
+    assert page.status_code == 200
+    assert "待核对原因 database_integrity_error" in page.text
+    assert "确认后重试发放" in page.text
+    csrf = hidden(page, "csrf")
+    retry_path = f"/ops/reconciliation/orders/{order_id}/retry"
+    assert auth_client.post(retry_path, data={"csrf": "bad", "reason": "核实"}).status_code == 403
+    no_reason = auth_client.post(retry_path, data={"csrf": csrf, "reason": " "})
+    assert no_reason.status_code == 422 and "核对说明" in no_reason.text
+    with Session(engine) as db, db.begin():
+        db.add(
+            PurchaseRefundReview(
+                order_id=order_id,
+                channel="manual",
+                external_refund_id="pending-review",
+                refund_amount="9.9000",
+                currency="CNY",
+                reason="待退款核对",
+                opened_by=UUID(accounts["operator"]["id"]),
+                request_id=uuid4().hex,
+            )
+        )
+    held = auth_client.post(
+        f"/ops/reconciliation/orders/{order_id}/retry",
+        data={"csrf": csrf, "reason": "不应绕过退款核对"},
+        follow_redirects=False,
+    )
+    assert held.status_code == 409
+    with Session(engine) as db:
+        event = db.get(FulfillmentEvent, order_id)
+        assert event and event.status == "review"
+    with Session(engine) as db, db.begin():
+        review = db.scalar(
+            select(PurchaseRefundReview).where(
+                PurchaseRefundReview.order_id == order_id
+            )
+        )
+        review.status = "rejected"
+    def retry_once(_):
+        return auth_client.post(
+            retry_path, data={"csrf": csrf, "reason": "已确认数据约束已修复"},
+            follow_redirects=False,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(retry_once, range(2)))
+    assert sorted(item.status_code for item in responses) == [303, 409]
+    result = next(item for item in responses if item.status_code == 303)
+    assert result.status_code == 303 and f"q={order_id}" in result.headers["location"]
+    with Session(engine) as db:
+        event = db.get(FulfillmentEvent, order_id)
+        action = db.scalar(
+            select(AuditEvent).where(
+                AuditEvent.action == "order.fulfillment_retried",
+                AuditEvent.object_id == order_id,
+            )
+        )
+        assert event and event.status == "pending"
+        assert event.last_error == "database_integrity_error"
+        assert action and action.actor_id == UUID(accounts["operator"]["id"])
+        assert action.reason == "已确认数据约束已修复"
+    duplicate = auth_client.post(
+        f"/ops/reconciliation/orders/{order_id}/retry",
+        data={"csrf": csrf, "reason": "重复点击"},
+        follow_redirects=False,
+    )
+    assert duplicate.status_code == 409
+    assert fulfillment.process_pending_fulfillment(sessionmaker(engine)) == 1
+    with Session(engine) as db:
+        event = db.get(FulfillmentEvent, order_id)
+        assert event and event.status == "issued" and event.attempts == 2
+        entries = db.scalars(select(CreditLedgerEntry).where(CreditLedgerEntry.source_key == str(order_id))).all()
+        assert len(entries) == 2
+    for identifier in (entries[0].id, entries[1].request_id, action.request_id):
+        trace = auth_client.get("/ops/reconciliation", params={"q": str(identifier)})
+        assert "已发放" in trace.text and "购包赠分" in trace.text and str(order_id) in trace.text
+        assert all(str(entry.id) in trace.text for entry in entries)
+    history = auth_client.get("/ops/audit", params={"object_id": str(order_id)})
+    assert history.text.count("重试订单权益发放") == 1 and action.request_id in history.text
+    # Even a stale review state must never grant the same benefits again.
+    with Session(engine) as db, db.begin():
+        db.get(FulfillmentEvent, order_id).status = "review"
+    assert "已有发放流水" in retry_once(0).text
 
 
 def test_current_enterprise_admin_can_cancel_membership_for_shared_account(

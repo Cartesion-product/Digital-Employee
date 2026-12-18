@@ -148,6 +148,37 @@ def test_full_credit_pack_refund_reverses_both_grants_once_and_concurrently(
         json={"action": "confirm", "reason": "重复确认"},
     )
     assert replay.status_code == 200 and replay.json()["status"] == "credits_reversed"
+    web_login(auth_client, "operator@example.com")
+    reversal = next(entry for entry in entries if entry.entry_type == "reversal")
+    trace = auth_client.get("/ops/reconciliation", params={"q": str(reversal.id)})
+    assert trace.text.count("退款冲正") == 2 and order["id"] in trace.text
+    assert all(str(entry.id) in trace.text for entry in entries)
+
+
+def test_refund_before_delivery_blocks_manual_retry(auth_client, organization, monkeypatch):
+    engine, accounts, *_ = organization
+    monkeypatch.setenv("SAAS_TEST_PAYMENT_KEY", token_hex(32))
+    monkeypatch.setenv("SAAS_TEST_PAYMENT_MODE", "1")
+    order = _paid_order(auth_client, signed_in(auth_client, "employee@example.com"), _product(engine, accounts))
+    operator = signed_in(auth_client, "operator@example.com")
+    case, _ = _open(auth_client, operator, order)
+    confirmed = auth_client.post(
+        f"/api/v1/ops/refunds/{case.json()['id']}/resolve", headers=operator,
+        json={"action": "confirm", "reason": "已核实原路退回"},
+    )
+    assert confirmed.json()["status"] == "credits_reversed"
+    account = web_login(auth_client, "operator@example.com")
+    page = auth_client.get("/ops/reconciliation", params={"q": order["id"]})
+    assert "已确认退款" in page.text and "确认后重试发放" not in page.text
+    result = auth_client.post(
+        f"/ops/reconciliation/orders/{order['id']}/retry",
+        data={"csrf": hidden(account, "csrf"), "reason": "退款后误点重试"},
+    )
+    assert result.status_code == 409 and "已退款" in result.text
+    assert fulfillment.process_pending_fulfillment(sessionmaker(engine)) == 0
+    with Session(engine) as db:
+        assert db.get(FulfillmentEvent, UUID(order["id"])).last_error == "refunded_before_fulfillment"
+        assert not db.scalar(select(CreditLedgerEntry.id))
 
 
 def test_partial_and_membership_refunds_remain_manual_review(

@@ -116,11 +116,13 @@ uv run --locked --env-file .env python -m pytest -q tests/test_purchases.py
 
 ## 平台模型与企业资源库
 
-执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 为 `0019_membership_fulfillment`。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
+执行 `uv run --locked --env-file .env alembic upgrade head`，确认 `alembic current` 与当前迁移头一致（当前为 `0023_payment_replays`）。本机桌面联调使用 [平台模型管理](http://127.0.0.1:8012/ops/models)、[模型调用](http://127.0.0.1:8012/ops/calls)、[运营对账](http://127.0.0.1:8012/ops/reconciliation)、[企业账号入口](http://127.0.0.1:8012/account)、[积分与账本](http://127.0.0.1:8012/account/credits) 和企业额度管理 `/enterprise/{tenant_id}/limits`。平台目录和企业额度由服务端数据库维护，实际推理按供应商用量和请求开始时保存的费率结算。
 
 1. 运营登录后打开「模型管理 → 添加模型」。输入服务商、兼容 OpenAI Chat Completions 的 HTTPS 根地址、API 密钥、平台标识、展示名称和上游模型名，按需调整超时和推理参数。平台标识保存后不变，模型地址与密钥可独立更新。迁移前的百炼模型可继续读取 `SAAS_MODEL_ORIGIN` 与 `SAAS_MODEL_KEY`，填写独立密钥后切换到模型自身的配置。
 2. 保存默认下架。点击「试运行 → 确认试运行」会向已配置的服务商发起一次最多 16 个输出 Token 的请求，可能产生上游费用。返回调用详情后可回到目录上架。只有服务端明确设置 `SAAS_MODEL_LOCAL_ORIGINS` 的本机 HTTP 地址可用于模拟联调。多个完整的 `http://127.0.0.1:端口/路径` 用英文逗号分隔。
 3. 打开「模型调用」查看请求和结果。每次查看原文都会留下运营审计记录。正文可能包含用户输入、上下文和工具数据。服务端只保存请求体和响应体，不保存鉴权请求头。生产启用前需确定告知、访问范围、保留期限和清理策略，目前没有自动清除原文的任务。
+
+费率支持填写北京时间生效时间。留空立即生效，已安排版本不影响在途调用。保存前会显示生效时间与样例费用。费率按照生效时间、版本依次选取。
 
 **密钥管理**　部署时通过密钥管理服务提供 `SAAS_DATA_KEY`，其值是 32 个随机字节的标准 Base64 编码。多进程和多个实例必须使用同一密钥。未设置且使用本机数据库时，首次写入在运行账号的 `~/.zeroth/saas-data.key` 创建本地开发密钥。密钥必须独立备份，丢失或直接替换会导致已有密钥和审计原文无法解密。不要把加密密钥、上游密钥或真实调用正文提交到 Git。
 
@@ -168,3 +170,21 @@ uv run --locked --env-file .env python -m pytest -q tests/test_orders.py tests/t
 uv run --locked --env-file .env alembic current
 uv run --locked --env-file .env alembic check
 ```
+
+### 运营对账、支付通知与费率预约
+
+运营页面为同源 Cookie 表单，所有读取和写入仅限平台运营角色。使用 [运营对账](http://127.0.0.1:8012/ops/reconciliation) 搜索订单、支付事件、服务商请求号、模型请求、任务、预占、账户或积分账本流水。结果分类显示订单发放、模型用量、已验签通知差异和重复支付通知，各分类分别分页，分页保留筛选条件。
+
+迁移 0021 追加保存验签成功但支付与订单数据不符的规范化记录，不存原通知正文或签名。迁移 0022 回填原费率创建时间，加入生效时间索引。迁移 0023 为新收据保留首次请求编号，以独立表统计相同事件号的重放次数、最近请求号和接收时间，不修改收据。查询可以从事件和请求号回到订单。
+
+模型详情保留原始提示词及上游响应，仅平台运营在受审计的 /ops/calls/{id} 查看。模型账单核对填写服务商实报 Token 后必须先查看差额预览，再提交确认。结算读取不可变积分流水作为实际扣款。超出预占不自动补扣。运行中的请求不可结算或释放；释放仅适用于没有 HTTP 状态、上游请求号和响应正文的失败调用，并要求明确确认从未发送。
+
+订单发放人工重试需填写核对说明，要求订单已付款、有有效的 paid 收据、发放状态为 review、未处于退款核对或已冲正状态，且没有原入账或会员周期。操作与请求号写入审计。发放 worker 和人工重试统一先锁订单、再锁事件。该流程不执行真实退款或付款。
+
+独立验收命令：
+
+```powershell
+uv run --locked --env-file .env python -m pytest -q tests/test_reconciliation.py tests/test_orders.py tests/test_fulfillment.py tests/test_refunds.py tests/test_model_calls.py tests/test_model_catalog.py tests/test_health.py
+```
+
+这些测试创建隔离 PostgreSQL 数据库。模型和支付使用本地模拟，不产生真实费用。

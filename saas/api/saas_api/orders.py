@@ -8,14 +8,14 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .auth.schemas import Account
 from .credits_models import CreditAccount
 from .errors import ApiError
-from .order_models import FulfillmentEvent, PaymentReceipt, PurchaseOrder
+from .order_models import FulfillmentEvent, PaymentCallbackFailure, PaymentReceipt, PaymentReplay, PurchaseOrder
 from .organizations.management import get_tenant, require_member
 from .product_models import PlatformProduct
 
@@ -202,13 +202,17 @@ def owned_order(
     return order
 
 
-def receive_payment(db: Session, payload: bytes, signature: str) -> PurchaseOrder:
+def verify_payment(payload: bytes, signature: str) -> PaymentNotice:
     if not hmac.compare_digest(_signature(payload).encode(), signature.encode()):
         raise ApiError(403, "invalid_signature", "支付通知验签失败。")
     try:
-        notice = PaymentNotice.model_validate_json(payload)
+        return PaymentNotice.model_validate_json(payload)
     except ValidationError:
         raise ApiError(422, "invalid_payment", "支付通知格式错误。") from None
+
+
+def receive_payment(db: Session, notice: PaymentNotice, request_id: str) -> PurchaseOrder:
+    """Apply a verified payment exactly once, even across a server restart."""
     order = db.get(
         PurchaseOrder, notice.order_id, with_for_update=True, populate_existing=True
     )
@@ -218,7 +222,7 @@ def receive_payment(db: Session, payload: bytes, signature: str) -> PurchaseOrde
         raise ApiError(409, "payment_mismatch", "支付金额或币种与订单不符。")
     inserted = db.scalar(
         insert(PaymentReceipt)
-        .values(order_id=order.id, event_id=notice.event_id, result=notice.result)
+        .values(order_id=order.id, event_id=notice.event_id, result=notice.result, request_id=request_id)
         .on_conflict_do_nothing()
         .returning(PaymentReceipt.event_id)
     )
@@ -226,6 +230,15 @@ def receive_payment(db: Session, payload: bytes, signature: str) -> PurchaseOrde
         receipt = db.get(PaymentReceipt, notice.event_id)
         if receipt.order_id != order.id or receipt.result != notice.result:
             raise ApiError(409, "event_conflict", "通知编号已用于不同的支付事件。")
+        db.execute(
+            insert(PaymentReplay)
+            .values(event_id=notice.event_id, repeats=1, request_id=request_id)
+            .on_conflict_do_update(
+                index_elements=[PaymentReplay.event_id],
+                set_={"repeats": PaymentReplay.repeats + 1, "request_id": request_id,
+                      "last_received_at": func.clock_timestamp()},
+            )
+        )
         return order
     # A confirmed settlement outranks a cancellation, regardless of delivery order.
     if order.payment_status != "paid" and notice.result == "paid":
@@ -238,12 +251,32 @@ def receive_payment(db: Session, payload: bytes, signature: str) -> PurchaseOrde
     return order
 
 
+def record_rejected_payment(
+    db: Session, notice: PaymentNotice, outcome_code: str, request_id: str
+) -> None:
+    if outcome_code not in {"payment_not_found", "payment_mismatch", "event_conflict"}:
+        return
+    db.add(
+        PaymentCallbackFailure(
+            event_id=notice.event_id,
+            order_id=notice.order_id,
+            payment_id=notice.payment_id,
+            result=notice.result,
+            amount=notice.amount,
+            currency=notice.currency,
+            outcome_code=outcome_code,
+            request_id=request_id,
+        )
+    )
+
+
 def simulate(
     db: Session,
     actor: Account,
     tenant_id: UUID | None,
     order_id: UUID,
     result: Literal["paid", "cancelled"],
+    request_id: str,
 ):
     if not payment_simulation_enabled():
         raise ApiError(503, "payments_disabled", "测试支付模拟暂未开启。")
@@ -262,4 +295,4 @@ def simulate(
         .model_dump_json()
         .encode()
     )
-    return receive_payment(db, payload, _signature(payload))
+    return receive_payment(db, verify_payment(payload, _signature(payload)), request_id)

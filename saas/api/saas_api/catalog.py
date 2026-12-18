@@ -1,11 +1,11 @@
 """Platform-owned model catalog and append-only point schedules."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -15,6 +15,8 @@ from .models import Base
 from .providers import Configuration, update_connection
 from .organizations.management import audit, get_tenant, require_member, require_operator
 from .organizations.models import Membership, Tenant
+
+BEIJING = timezone(timedelta(hours=8))
 
 
 class PlatformModel(Base):
@@ -42,6 +44,7 @@ class ModelRate(Base):
     __tablename__ = "model_rates"
     __table_args__ = (
         UniqueConstraint("model_id", "revision"),
+        Index("ix_model_rate_effective", "model_id", "effective_at", "revision"),
         CheckConstraint("input_points >= 0 AND output_points >= 0", name="ck_model_rate_positive"),
     )
 
@@ -50,6 +53,7 @@ class ModelRate(Base):
     revision: Mapped[int]
     input_points: Mapped[Decimal] = mapped_column(Numeric(14, 4))
     output_points: Mapped[Decimal] = mapped_column(Numeric(14, 4))
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -79,6 +83,25 @@ class Rate(BaseModel):
     revision: int
     input_points: Price
     output_points: Price
+    effective_at: datetime | None = None
+
+    @field_validator("effective_at", mode="before")
+    @classmethod
+    def parse_activation(cls, value):
+        if value in ("", None):
+            return None
+        if isinstance(value, datetime) and value.tzinfo is not None:
+            return value.astimezone(BEIJING)
+        if not isinstance(value, str):
+            raise ValueError("Invalid activation time")
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M").replace(tzinfo=BEIJING)
+
+    def activation_label(self, db: Session) -> str:
+        if self.effective_at is None:
+            return "保存后立即生效"
+        if self.effective_at <= db.scalar(select(func.now())):
+            raise ApiError(422, "invalid_activation", "生效时间已过，请选择未来的北京时间或留空立即生效。")
+        return f"{self.effective_at:%Y-%m-%d %H:%M}（北京时间）生效"
 
 
 def choices(db: Session, tenant: Tenant | None = None, member: Membership | None = None) -> list[PlatformModel]:
@@ -134,6 +157,7 @@ def set_policy(db: Session, actor: UUID, tenant_id: UUID, member_id: UUID | None
 
 def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, body: NewModel | EditModel | ModelChange | Rename | Rate):
     require_operator(db, actor)
+    schedule = ""
     # Serialize rare administrative writes, including a concurrent change of default.
     db.execute(text("LOCK TABLE platform_models IN SHARE ROW EXCLUSIVE MODE"))
     if isinstance(body, NewModel):
@@ -157,7 +181,9 @@ def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, bod
             update_connection(model, body)
             action = "configured"
         elif isinstance(body, Rate):
+            schedule = " · " + body.activation_label(db)
             db.add(ModelRate(model_id=model.id, revision=model.revision,
+                             effective_at=body.effective_at,
                              input_points=body.input_points, output_points=body.output_points))
             action = "rate_saved"
         elif isinstance(body, Rename):
@@ -180,4 +206,4 @@ def manage(db: Session, actor: UUID, request_id: str, model_id: UUID | None, bod
             model.active = body.action == "enable"
             action = body.action
     audit(db, None, actor, "operator", f"model.{action}", model.id, request_id,
-          reason=f"{model.code} · v{model.revision}")
+          reason=f"{model.code} · v{model.revision}{schedule}")

@@ -31,6 +31,7 @@ LOGIN_DESTINATIONS = {
     "calls": "/ops/calls",
     "products": "/ops/products",
     "orders": "/ops/orders",
+    "reconciliation": "/ops/reconciliation",
 }
 DESKTOP_FORM_ERRORS = {
     "account_disabled": "此账号已停用，请联系平台运营人员。",
