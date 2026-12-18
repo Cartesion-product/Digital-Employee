@@ -1,7 +1,7 @@
 import '../../../../../saas/api/saas_api/auth/flight.css'
 
 import { useStore } from '@nanostores/react'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ArrowUpRight } from '@/lib/icons'
@@ -114,7 +114,26 @@ export function SaaSAccountStartup({ children }: { children: ReactNode }) {
 }
 
 function Startup({ controller, children }: { controller: Controller; children: ReactNode }) {
-  const { phase, account, notice, workspace } = useStore(controller.state)
+  // Keep the entry gate subscribed with a plain React state bridge as well as
+  // the account controls. This avoids a renderer startup race where the
+  // external-store subscription can miss the first IPC-backed session update.
+  const [accountState, setAccountState] = useState(() => controller.state.get())
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const unsubscribe = controller.state.subscribe(value => {
+      if (timer) {clearTimeout(timer)}
+      timer = setTimeout(() => {
+        if (active) {setAccountState(value)}
+      }, 0)
+    })
+    return () => {
+      active = false
+      if (timer) {clearTimeout(timer)}
+      unsubscribe()
+    }
+  }, [controller])
+  const { phase, account, notice, workspace } = accountState
   useEffect(() => {
     const refresh = () => {
       void controller.read().then(() => controller.readSpace())

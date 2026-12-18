@@ -90,7 +90,7 @@ def local_model(probes):
     return LocalModel
 
 
-def run_desktop(tmp_path, origin, account, tokens, department):
+def run_desktop(tmp_path, origin, account, tokens, department, script="scripts/test-saas-billing.mjs"):
     assert AGENT and ELECTRON
     key = sha256(json.dumps([origin, account["id"], account["personal_workspace_id"]], separators=(",", ":")).encode())
     data = tmp_path / "user-data"
@@ -106,7 +106,7 @@ def run_desktop(tmp_path, origin, account, tokens, department):
     fixture = {"origin": origin, "tokens": tokens, "account": account, "data": str(data), "department": str(department)}
     try:
         result = subprocess.run(
-            ["node", "scripts/test-saas-billing.mjs"], cwd=ROOT / "apps/desktop", env=env,
+            ["node", script], cwd=ROOT / "apps/desktop", env=env,
             input=json.dumps(fixture), capture_output=True, encoding="utf-8", timeout=600, check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr[-3500:]

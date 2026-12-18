@@ -279,6 +279,14 @@ API `GET /api/v1/memberships` 读取个人账户或通过 `tenant_id` 读取当�
 
 运营和企业页面的认证、CSRF、角色边界、表单动作、筛选与账本数据由对应 API 页面测试覆盖。真实浏览器运营对账的回归证据延续 M21，手动 Web 入口见 [管理端 M22 复跑说明](web-admin.md#m22-个人企业与平台运营回归)。
 
+### M23a · 阿里云 MaaS 模型真实联调
+
+M23a 在不改变平台目录和桌面权限边界的前提下，使用运营端配置的兼容 OpenAI Chat Completions 根地址、独立密钥、上游模型名和推理参数连接获授权的阿里云 MaaS HTTPS 端点。桌面仍只读取平台模型标识，主进程通过任务桥转发请求，服务端重新校验账号、任务空间、模型上架状态和费率快照。密钥不进入桌面、Profile 或 Agent 子进程。
+
+真实验收使用 [`test_m23_live_provider.py`](../api/tests/test_m23_live_provider.py) 和 [`run_m23_model_acceptance.ps1`](../../scripts/run_m23_model_acceptance.ps1)。脚本从 `saas/api/.env.local` 读取本机配置，创建随机 PostgreSQL 测试库和临时账号，禁止写入凭据文件。Electron 流程确认账号恢复、工作区打开、模型目录读取和流式对话，再查询 `model_calls` 与 `credit_ledger_entries`。最近一次运行记录了桌面产生的一次流式和一次普通调用，均为 HTTP 200、`success`，保存实际请求/原始响应、输入输出 Token、首字节和总耗时，每次预占均与对应 `spend` 流水一致。冷启动测试先等待连接遮罩挂载，再等待其退出，避免尚未挂载的节点被误判为已隐藏。
+
+本次只证明阿里云 MaaS 的授权配置和协议兼容性，供应商控制台账单尚未核对。邮件服务、正式支付和外部企业 MCP 没有授权沙箱，仍按 M23b 待验证记录处理。模拟上游测试继续保留，用于失败、断流、权限和结算边界回归，不能替代真实供应商证据。
+
 ## 2026-12-15 平台模型目录与企业权限
 
 迁移 `0009_model_catalog` 的 `platform_models` 以稳定 UUID 和唯一平台标识关联 `model_rates`。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。`GET /api/v1/models` 可按 `tenant_id` 或已绑定的 `task_id` 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。
