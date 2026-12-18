@@ -59,6 +59,8 @@ M03 的账号对象带有 `id` 和 `personal_workspace_id`。本机 Profile 还�
 
 **M04 最少应补的自动化证据**　主进程的账号读取、取消后重试、过期恢复、离线退出选择及重启，渲染层的引导与设置同步，旧数据归属和切换账号后的迟到响应。优先复用现有测试工具，配合隔离的 Electron 用户目录和 Hermes Home，至少走一遍真实桌面登录。
 
+**关键路径复核 · 2026-12-19**　后端 `tests/test_browser_auth.py` 9 项通过，包含授权错误后的取消或过期后重新发起。桌面运行 `electron/portal-session.test.ts`、`electron/preload-saas-account.test.ts`、`electron/saas-account-workspace-access.test.ts`、`electron/saas-workspace.test.ts`、`src/store/profile-switch-ownership.test.tsx`、`src/store/onboarding-owner.test.ts`、`src/components/onboarding/pkce-account-card.test.tsx` 和 `src/app/settings/saas-account-settings.test.tsx`，共 65 项通过。类型检查通过。`saas-workspace.test.ts` 验证工作区归属绑定服务源、用户和个人空间，旧 Profile 需明确关联或分离，邮箱相同不能转移归属。`saas-account-settings.test.tsx` 验证恢复会话、区分过期与离线、取消后重试、离线本机退出以及迟到身份响应的处理。本轮未重跑真实 Electron 首启与 Gateway 内容读取，相关实机证据沿用上文 M04c 验收及[任务书日志](../../HERMES-SAAS-DEV.md#验收日志)。
+
 **旧 Profile 回归**　先在隔离 Hermes Home 的命名 Profile 中准备一条历史会话消息和 `memories/MEMORY.md`。用独立 Electron 用户目录完成注册、授权、关联和重启后，从桌面原生桥读取该 Profile 的会话消息与记忆状态。会话响应须包含原消息，`builtin_files.memory` 须与旧文件大小一致。用 Hermes MemoryStore 核对内存中加载的旧记忆内容。若 Gateway 版本落后，待桌面完成版本切换并取得就绪状态后再读取。
 
 **启动与导航**　自有账号桌面登录后直接进对话，不自动弹出通用产品导览。侧栏、欢迎标题和原生窗口使用 Zeroth AI。侧栏按钮切换展开与折叠，紧凑布局只展示图标。启动页显示 `Loading the Zeroth AI...`，粒子沿双侧曲线流向登录页同款标志。启用减少动态效果后保持静止，连接成功直接关闭，启动失败时让位给恢复界面。
