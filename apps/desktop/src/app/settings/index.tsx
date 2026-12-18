@@ -115,6 +115,121 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   'about'
 ]
 
+function initialSettingsView(hasProductAccount: boolean, simplified: boolean): SettingsViewId {
+  if (hasProductAccount) {
+    return 'saas-account'
+  }
+
+  return simplified ? 'billing' : 'config:model'
+}
+
+function resolveProductAccountSettingsView(hasProductAccount: boolean, view: SettingsViewId): SettingsViewId {
+  if (hasProductAccount && (view === 'providers' || view === 'config:model')) {
+    return 'saas-account'
+  }
+
+  return view
+}
+
+function redirectProductAccountModelRoute(
+  hasProductAccount: boolean,
+  view: SettingsViewId,
+  setActiveView: (view: SettingsViewId) => void
+) {
+  if (hasProductAccount && (view === 'providers' || view === 'config:model')) {
+    setActiveView('saas-account')
+  }
+}
+
+function redirectLegacyConnectionsRoute(view: SettingsViewId, setActiveView: (view: SettingsViewId) => void) {
+  if (view === 'connections') {
+    setActiveView('gateway')
+  }
+}
+
+function redirectUnavailableWebAccessRoute(
+  view: SettingsViewId,
+  available: boolean,
+  setActiveView: (view: SettingsViewId) => void
+) {
+  if (view === 'web-access' && !available) {
+    setActiveView('gateway')
+  }
+}
+
+function settingsSectionsForMode(hasProductAccount: boolean) {
+  return SECTIONS.filter(section => !hasProductAccount || section.id !== 'model')
+}
+
+function providerNavigationGroups({
+  activeView,
+  hasProductAccount,
+  openProviderView,
+  providerView,
+  setActiveView,
+  t
+}: {
+  activeView: SettingsViewId
+  hasProductAccount: boolean
+  openProviderView: (view: ProviderView) => void
+  providerView: ProviderView
+  setActiveView: (view: SettingsViewId) => void
+  t: Translations
+}): OverlayNavGroup[] {
+  if (hasProductAccount) {
+    return []
+  }
+
+  return [
+    {
+      active: activeView === 'providers',
+      children: [
+        {
+          active: activeView === 'providers' && providerView === 'accounts',
+          icon: codiconIcon('account'),
+          id: 'pview:accounts',
+          label: t.settings.nav.providerAccounts,
+          onSelect: () => openProviderView('accounts')
+        },
+        {
+          active: activeView === 'providers' && providerView === 'keys',
+          icon: KeyRound,
+          id: 'pview:keys',
+          label: t.settings.nav.providerApiKeys,
+          onSelect: () => openProviderView('keys')
+        },
+        {
+          active: activeView === 'providers' && providerView === 'custom-endpoints',
+          icon: Globe,
+          id: 'pview:custom-endpoints',
+          label: t.settings.nav.providerCustomEndpoints,
+          onSelect: () => openProviderView('custom-endpoints')
+        },
+        // Local models ships behind the --local launch flag: no flag, no
+        // nav entry (the pane itself also refuses to render, so a stale
+        // ?pview=local deep link falls back to accounts-shaped emptiness
+        // rather than a hidden feature).
+        ...($localModelsEnabled.get()
+          ? [
+              {
+                active: activeView === 'providers' && providerView === 'local',
+                icon: Cpu,
+                id: 'pview:local',
+                label: t.settings.nav.providerLocalModels,
+                onSelect: () => openProviderView('local')
+              }
+            ]
+          : [])
+      ],
+      gapBefore: true,
+      icon: Zap,
+      id: 'providers',
+      label: t.settings.nav.providers,
+      onSelect: () => setActiveView('providers')
+    }
+  ]
+}
+
 // Pages that take nothing but the resolved sub-page.
 const SUBPAGE_VIEWS: Partial<Record<SettingsViewId, ComponentType<{ subpage?: string }>>> = {
   'config:appearance': AppearanceSettings,
@@ -365,6 +480,7 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   const redesignCopy = redesignNavigationCopy(locale)
   const navigate = useNavigate()
   const { hash, pathname, search } = useLocation()
+  const hasProductAccount = productSaaSAccountEnabled()
   useSettingsTypeToSearch()
 
   // Every `?tab=<section>` URL keeps rendering its detail page untouched.
@@ -393,11 +509,11 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
     }
   }, [navigate, search])
 
-  const [activeView] = useRouteEnumParam(
-    'tab',
-    SETTINGS_VIEWS,
-    (simplified ? 'billing' : 'config:model') as SettingsViewId
-  )
+  const [routedView] = useRouteEnumParam('tab', SETTINGS_VIEWS, initialSettingsView(hasProductAccount, simplified))
+  // Resolve retired local model routes before rendering their page. The route
+  // effect below still cleans the URL, while this keeps providers/config data
+  // from mounting for even one render in product-account mode.
+  const activeView = resolveProductAccountSettingsView(hasProductAccount, routedView)
 
   useEffect(() => recordSettingsUse(showsHome, activeView), [activeView, showsHome])
   const params = new URLSearchParams(search)
@@ -434,19 +550,20 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
 
   const setActiveView = useCallback((view: SettingsViewId) => openSettingsPage(view), [openSettingsPage])
 
+  useEffect(() => {
+    redirectProductAccountModelRoute(hasProductAccount, routedView, setActiveView)
+  }, [hasProductAccount, routedView, setActiveView])
+
   // Connections merged into the unified Gateways page: land old
   // `?tab=connections` routes/bookmarks there instead of a dead entry.
   useEffect(() => {
-    if (activeView === 'connections') {
-      setActiveView('gateway')
-    }
+    redirectLegacyConnectionsRoute(activeView, setActiveView)
   }, [activeView, setActiveView])
   // Providers subnav (Accounts vs API keys) lives in its own param so each
   // sub-view is deep-linkable and survives a refresh.
   const [providerView, setProviderView] = useRouteEnumParam<ProviderView>('pview', PROVIDER_VIEWS, 'accounts')
   const [keysView] = useRouteEnumParam<KeysView>('kview', KEYS_VIEWS, 'tools')
   const [billingView] = useRouteEnumParam<BillingSubView>('bview', BILLING_VIEWS, 'overview')
-  const hasProductAccount = productSaaSAccountEnabled()
   const billingState = useBillingState(!hasProductAccount)
   const subscriptionState = useSubscriptionState(!hasProductAccount)
   const billingPresentation = deriveBillingView(billingState.data, subscriptionState.data)
@@ -494,16 +611,14 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
 
   // Where the nav hides Web Access, its deep link lands on Gateways, like the Connections alias.
   useEffect(() => {
-    if (activeView === 'web-access' && !webAccessAvailable) {
-      setActiveView('gateway')
-    }
+    redirectUnavailableWebAccessRoute(activeView, webAccessAvailable, setActiveView)
   }, [activeView, setActiveView, webAccessAvailable])
 
   const navGroups: OverlayNavGroup[] = useMemo(
     () =>
       (
         [
-          ...SECTIONS.flatMap(s => {
+          ...settingsSectionsForMode(hasProductAccount).flatMap(s => {
             const view = `config:${s.id}` as SettingsViewId
 
             const entry = {
@@ -538,88 +653,56 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
             label: t.settings.nav.notifications,
             onSelect: () => setActiveView('notifications')
           },
-          ...(hasProductAccount ? [{
-            active: activeView === 'saas-account' || activeView === 'billing',
-            icon: codiconIcon('account'),
-            id: 'saas-account',
-            label: '数字员工账号',
-            onSelect: () => setActiveView('saas-account')
-          }] : [{
-            active: activeView === 'billing',
-            children: [
-              {
-                active: activeView === 'billing' && (billingView === 'overview' || !canViewPlans),
-                icon: BarChart3,
-                id: 'bview:overview',
-                label: t.settings.subpages.billingOverview,
-                onSelect: () => openSubView('billing', 'bview', 'overview', 'overview')
-              },
-              ...(canViewPlans
-                ? [
+          ...(hasProductAccount
+            ? [
+                {
+                  active: activeView === 'saas-account' || activeView === 'billing',
+                  icon: codiconIcon('account'),
+                  id: 'saas-account',
+                  label: '数字员工账号',
+                  onSelect: () => setActiveView('saas-account')
+                }
+              ]
+            : [
+                {
+                  active: activeView === 'billing',
+                  children: [
                     {
-                      active: activeView === 'billing' && billingView === 'plans',
+                      active: activeView === 'billing' && (billingView === 'overview' || !canViewPlans),
                       icon: BarChart3,
-                      id: 'bview:plans',
-                      label: t.settings.subpages.billingPlans,
-                      onSelect: () => openSubView('billing', 'bview', 'plans', 'overview')
-                    }
-                  ]
-                : [])
-            ],
-            icon: BarChart3,
-            id: 'billing',
-            label: t.settings.nav.billing,
-            onSelect: () => setActiveView('billing')
-          }]),
+                      id: 'bview:overview',
+                      label: t.settings.subpages.billingOverview,
+                      onSelect: () => openSubView('billing', 'bview', 'overview', 'overview')
+                    },
+                    ...(canViewPlans
+                      ? [
+                          {
+                            active: activeView === 'billing' && billingView === 'plans',
+                            icon: BarChart3,
+                            id: 'bview:plans',
+                            label: t.settings.subpages.billingPlans,
+                            onSelect: () => openSubView('billing', 'bview', 'plans', 'overview')
+                          }
+                        ]
+                      : [])
+                  ],
+                  icon: BarChart3,
+                  id: 'billing',
+                  label: t.settings.nav.billing,
+                  onSelect: () => setActiveView('billing')
+                }
+              ]),
           // Redesign-only destinations: the Command Center's Usage and System pages, folded into
           // Settings. Classic keeps them where they are.
           ...redesignDestinationGroups(simplified, t, activeView, setActiveView),
-          {
-            active: activeView === 'providers',
-            children: [
-              {
-                active: activeView === 'providers' && providerView === 'accounts',
-                icon: codiconIcon('account'),
-                id: 'pview:accounts',
-                label: t.settings.nav.providerAccounts,
-                onSelect: () => openProviderView('accounts')
-              },
-              {
-                active: activeView === 'providers' && providerView === 'keys',
-                icon: KeyRound,
-                id: 'pview:keys',
-                label: t.settings.nav.providerApiKeys,
-                onSelect: () => openProviderView('keys')
-              },
-              {
-                active: activeView === 'providers' && providerView === 'custom-endpoints',
-                icon: Globe,
-                id: 'pview:custom-endpoints',
-                label: t.settings.nav.providerCustomEndpoints,
-                onSelect: () => openProviderView('custom-endpoints')
-              },
-              // Local models ships behind the --local launch flag: no flag, no
-              // nav entry (the pane itself also refuses to render, so a stale
-              // ?pview=local deep link falls back to accounts-shaped emptiness
-              // rather than a hidden feature).
-              ...($localModelsEnabled.get()
-                ? [
-                    {
-                      active: activeView === 'providers' && providerView === 'local',
-                      icon: Cpu,
-                      id: 'pview:local',
-                      label: t.settings.nav.providerLocalModels,
-                      onSelect: () => openProviderView('local')
-                    }
-                  ]
-                : [])
-            ],
-            gapBefore: true,
-            icon: Zap,
-            id: 'providers',
-            label: t.settings.nav.providers,
-            onSelect: () => setActiveView('providers')
-          },
+          ...providerNavigationGroups({
+            activeView,
+            hasProductAccount,
+            openProviderView,
+            providerView,
+            setActiveView,
+            t
+          }),
           {
             active: activeView === 'gateway',
             icon: Gateway,

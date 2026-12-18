@@ -87,6 +87,7 @@ import {
   requestStartWorkSession,
   scanAndRecordRepos
 } from '@/store/projects'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { $cronSessions, $gatewayState, $messagingSessions, $sessions } from '@/store/session'
 import { $unconfirmedPinWrites } from '@/store/session-pin-sync'
 import { $removedSessionIds } from '@/store/session-removal'
@@ -1175,6 +1176,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
             copy: redesignNavigationCopy(locale),
             gatewayKeywords: connections.gateways,
             idPrefix: 'set',
+            managedModels: productSaaSAccountEnabled(),
             portal,
             t
           }).map(entry => ({
@@ -1503,6 +1505,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
             copy: redesignNavigationCopy(locale),
             gatewayKeywords: connections.gateways,
             idPrefix: 'sp',
+            managedModels: productSaaSAccountEnabled(),
             portal,
             t
           }).map(entry => ({

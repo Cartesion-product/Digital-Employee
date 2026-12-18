@@ -11,11 +11,12 @@ import { settingsDestinationItems } from './settings-destinations'
 const copy = redesignNavigationCopy('en')
 const rail = redesignSettingsLabels(TRANSLATIONS.en, copy)
 
-const items = (portal: boolean) =>
+const items = (portal: boolean, managedModels = false) =>
   settingsDestinationItems({
     copy,
     gatewayKeywords: ['machine', 'machines', 'connection', 'connections'],
     idPrefix: 'set',
+    managedModels,
     portal,
     t: TRANSLATIONS.en
   })
@@ -68,7 +69,12 @@ it('keeps classic’s destination names and search terms unchanged', () => {
   expect(rows.find(row => row.tab === 'sessions')!.label).toBe(TRANSLATIONS.en.settings.nav.archivedChats)
   expect(rows.find(row => row.tab === 'gateway')!.label).toBe(TRANSLATIONS.en.settings.nav.gateway)
   expect(rows.find(row => row.tab === 'about')!.label).toBe(TRANSLATIONS.en.settings.nav.about)
-  expect(matches(rows.find(row => row.tab === 'gateway')!, 'Machines')).toBe(true)
+  expect(
+    matches(
+      rows.find(row => row.tab === 'gateway')!,
+      'Machines'
+    )
+  ).toBe(true)
 })
 
 it('lists every config section and standalone destination once', () => {
@@ -107,3 +113,12 @@ it('keeps classic free of the redesign-only Usage and System destinations', () =
   expect(tabs).not.toContain('system')
 })
 
+it('uses only the platform catalog in product-account mode', () => {
+  const rows = items(true, true)
+  const tabs = rows.map(row => row.tab)
+
+  expect(tabs).not.toContain('config:model')
+  expect(tabs).not.toContain('providers&pview=accounts')
+  expect(tabs).not.toContain('providers&pview=keys')
+  expect(tabs).toContain('billing')
+})

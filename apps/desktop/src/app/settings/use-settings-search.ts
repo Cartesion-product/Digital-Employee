@@ -10,6 +10,7 @@ import { type IconComponent, Monitor, Package, Settings2, SlidersHorizontal, Wre
 import { type AgentPluginRow, isDesktopRelevantPlugin } from '@/store/agent-plugins'
 import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
+import { productSaaSAccountEnabled } from '@/store/saas-account'
 import { $gatewayState } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -43,6 +44,8 @@ export interface PluginSearchEntry {
 export function useSettingsSearchCatalog(enabled: boolean) {
   const { locale, t } = useI18n()
   const portal = usePortalShell()
+  const managedModels = productSaaSAccountEnabled()
+  const searchableSections = managedModels ? SECTIONS.filter(section => section.id !== 'model') : SECTIONS
   const configQuery = useHermesConfigRecord()
   const schemaQuery = useQuery({
     queryKey: ['hermes-config-schema'],
@@ -117,11 +120,16 @@ export function useSettingsSearchCatalog(enabled: boolean) {
   const configEntries =
     configQuery.isFetching || schemaQuery.isFetching || configQuery.isError || schemaQuery.isError
       ? []
-      : buildConfigSearchEntries(schemaQuery.data?.fields, configQuery.data, {
-          fieldDescriptions: t.settings.fieldDescriptions,
-          fieldLabels: t.settings.fieldLabels,
-          sections: t.settings.sections
-        })
+      : buildConfigSearchEntries(
+          schemaQuery.data?.fields,
+          configQuery.data,
+          {
+            fieldDescriptions: t.settings.fieldDescriptions,
+            fieldLabels: t.settings.fieldLabels,
+            sections: t.settings.sections
+          },
+          searchableSections
+        )
 
   const credentialEntries = buildCredentialSearchEntries(
     envVarsFetching || envVarsError ? null : envVars,
@@ -137,33 +145,37 @@ export function useSettingsSearchCatalog(enabled: boolean) {
 
   // The pages that own rows: config sections and the standalone views.
   const parents = [
-    ...SECTIONS.map(section => ({
+    ...searchableSections.map(section => ({
       view: `config:${section.id}` as SettingsView,
       label: t.settings.sections[section.id] ?? section.label,
       icon: section.icon
     })),
-    ...Object.keys(OTHER_SUBPAGES).map(view => ({
-      view: view as SettingsView,
-      label: pageLabels[view],
-      icon: Settings2
-    }))
+    ...Object.keys(OTHER_SUBPAGES)
+      .filter(view => !(managedModels && view === 'providers'))
+      .map(view => ({
+        view: view as SettingsView,
+        label: pageLabels[view],
+        icon: Settings2
+      }))
   ]
 
   const parentOf = (view: SettingsView) => parents.find(parent => parent.view === view)
 
   // Every hand-built settings row, straight from the manifest that also
   // routes and ids them — the palette cannot drift from the pages.
-  const settingEntries: SettingsSearchEntry[] = settingSearchTargets(t, portal, locale).map(({ id, view, ...entry }) => {
-    const parent = parentOf(view)
+  const settingEntries: SettingsSearchEntry[] = settingSearchTargets(t, portal, locale)
+    .filter(target => !(managedModels && target.view === 'config:model'))
+    .map(({ id, view, ...entry }) => {
+      const parent = parentOf(view)
 
-    return {
-      ...entry,
-      context: parent?.label ?? view,
-      icon: parent?.icon ?? Settings2,
-      id: `setting:${id}`,
-      target: { setting: id, view }
-    }
-  })
+      return {
+        ...entry,
+        context: parent?.label ?? view,
+        icon: parent?.icon ?? Settings2,
+        id: `setting:${id}`,
+        target: { setting: id, view }
+      }
+    })
 
   // A page named after its one setting (Appearance › Theme) would show up as
   // two identical rows; the setting wins because it lands on the row itself.

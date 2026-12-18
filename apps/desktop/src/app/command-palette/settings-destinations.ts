@@ -133,6 +133,8 @@ interface SettingsDestinationItemsOptions {
   gatewayKeywords: string[]
   /** `set` in the root list, `sp` on the Settings-scoped page. */
   idPrefix: string
+  /** Product accounts use the platform model catalog instead of local provider setup. */
+  managedModels?: boolean
   portal: boolean
   t: Translations
   copy: RedesignNavigationCopy
@@ -146,13 +148,14 @@ export function settingsDestinationItems({
   copy,
   gatewayKeywords,
   idPrefix,
+  managedModels = false,
   portal,
   t
 }: SettingsDestinationItemsOptions): SettingsDestinationItem[] {
   const redesignLabels = redesignSettingsLabels(t, copy)
 
   return [
-    ...SECTIONS.map(section => {
+    ...SECTIONS.filter(section => !managedModels || section.id !== 'model').map(section => {
       const classic = t.settings.sections[section.id] ?? section.label
       const tab = `config:${section.id}`
       const redesigned = portal && tab === 'config:model' ? redesignLabels['config:model'] : undefined
@@ -165,7 +168,11 @@ export function settingsDestinationItems({
         tab
       }
     }),
-    ...DESTINATIONS.filter(entry => portal || !entry.portalOnly).map(entry => {
+    ...DESTINATIONS.filter(
+      entry =>
+        (portal || !entry.portalOnly) &&
+        !(managedModels && (entry.key === 'providerAccounts' || entry.key === 'providerApiKeys'))
+    ).map(entry => {
       const classic = t.settings.nav[entry.key]
       const redesign = REDESIGN_SECTIONS[entry.key]
 

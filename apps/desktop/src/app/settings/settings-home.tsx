@@ -303,6 +303,7 @@ export function SettingsHome() {
       ]
     }
   ]
+  const visibleSections = hasProductAccount ? sections.filter(section => section.id !== 'models') : sections
 
   const description: ReactNode = (
     <span className="settings-home-description">
@@ -358,7 +359,7 @@ export function SettingsHome() {
               </div>
             </section>
           )}
-          {sections.map(section => (
+          {visibleSections.map(section => (
             <SettingsGroup description={section.description} key={section.id} title={section.title}>
               <PageCard className="global-settings-card">
                 {section.rows.map((row, index) => (

@@ -29,11 +29,16 @@ vi.mock('@/app/gateway/hooks/use-gateway-request', () => ({
 vi.mock('@/hermes', async importOriginal => ({
   ...(await importOriginal<object>()),
   getEnvVars: async () => ({}),
-  getHermesConfigSchema: async () => ({ fields: {} })
+  getHermesConfigSchema: async () => ({
+    fields: {
+      model_context_length: { type: 'number' },
+      timezone: { type: 'string' }
+    }
+  })
 }))
 
 vi.mock('../hooks/use-config-record', () => ({
-  useHermesConfigRecord: () => ({ data: {} })
+  useHermesConfigRecord: () => ({ data: { model_context_length: 4096, timezone: 'UTC' } })
 }))
 
 const row = (key: string, status: AgentPluginRow['status'] = 'enabled'): AgentPluginRow => ({
@@ -46,6 +51,7 @@ const row = (key: string, status: AgentPluginRow['status'] = 'enabled'): AgentPl
 })
 
 let client: QueryClient
+const originalDesktop = window.hermesDesktop
 
 function Wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -65,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  window.hermesDesktop = originalDesktop
   client.clear()
   $activeGatewayProfile.set('default')
   $agentPlugins.set([])
@@ -74,6 +81,28 @@ afterEach(() => {
 })
 
 describe('command palette plugin inventory', () => {
+  it('does not index local model or provider settings for a product account', async () => {
+    window.hermesDesktop = {
+      ...originalDesktop,
+      saasAccount: { enabled: true } as NonNullable<typeof originalDesktop>['saasAccount']
+    } as typeof window.hermesDesktop
+
+    const search = renderHook(() => useSettingsSearchCatalog(true), { wrapper: Wrapper })
+
+    await waitFor(() =>
+      expect(search.result.current.configEntries.some(entry => entry.target.field === 'timezone')).toBe(true)
+    )
+    const entries = [
+      ...search.result.current.configEntries,
+      ...search.result.current.credentialEntries,
+      ...search.result.current.settingEntries,
+      ...search.result.current.subpageEntries
+    ]
+
+    expect(entries.some(entry => entry.target.field === 'timezone')).toBe(true)
+    expect(entries.some(entry => entry.target.view === 'config:model' || entry.target.view === 'providers')).toBe(false)
+  })
+
   it.each([undefined, 'local/research'])(
     'leaves the editor inventory and rescan authority intact (owner: %s)',
     async ownerKey => {

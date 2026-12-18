@@ -192,6 +192,18 @@ pnpm.exe --dir apps/desktop run typecheck
 
 每轮写明已验证的实际入口、数据目录是否隔离、真实桌面或模拟桥、重启行为和遗留问题。后端浏览器测试、模拟组件测试、真实 Electron 流程分别记录。
 
+## M22 跨端回归与旧版升级
+
+Zeroth AI 账号模式只从平台目录取得可用模型。设置首页不再显示“模型与备用回退”或“Providers & Keys”，命令面板、设置搜索和侧边导航不提供本地模型配置入口。历史 `config:model` 和 `providers` 链接转到数字员工账号页。聊天模型菜单仍从当前个人或企业空间读取授权目录。普通 Hermes 模式保留既有本地模型和第三方 Provider 设置。
+
+跨端回归统一运行 [M22 验收脚本](../../scripts/run_m22_acceptance.ps1)。脚本需要 `start-desktop.cmd` 提供 `127.0.0.1:5174` 渲染服务、隔离测试 PostgreSQL、Node、pnpm、uv、Docker、Git for Windows Bash、已验证 Electron 和 Hermes Python 解释器。`SAAS_AGENT_PYTHON`、`SAAS_TEST_ELECTRON` 与 `HERMES_GIT_BASH_PATH` 可覆盖本机默认路径。Bash 未显式指定时从 Git 安装位置解析。
+
+测试账号和组织由 API fixture 逐项随机生成。每项测试创建独立 `test_<UUID>` 数据库，迁移到最新版本后自动销毁。真实 Electron 验收使用隔离用户数据和 Hermes Home，通过安全存储写入短期测试会话。模型和企业 CRM 服务仅监听回环地址，不会请求真实供应商。验收脚本不生成报告文件，避免失败堆栈中的短期测试凭据被持久化。
+
+桌面自动化复跑覆盖 PKCE 授权取消、会话刷新、失效与临时网络错误、桌面桥接、工作空间隔离、Profile 安装和 v1/v2 更新恢复，以及首次登录后的模型目录与账单入口。API 全量回归另覆盖空库迁移、旧迁移升级、认证到期、企业权限、个人和企业购买、运营页面权限与账本。M04c 已有隔离 Electron 实测继续作为旧 Profile 会话与记忆归属证据。Connector Agent 使用本机模拟 CRM，验证移除成员后同一会话的后续工具调用被拒。
+
+产品账号模式仍保留 Hermes Cloud、第三方工具授权、MCP 与 Provider 功能在独立模式下的原有用途。盘点 Nous 引用时按登录、计费和模型配置路径判断，不移除上游项目身份、第三方 OAuth 与 Hermes Cloud 兼容代码。
+
 ## 2026-12-15 平台模型目录与企业权限
 
 桌面只读取平台授权目录，选择器按空间刷新。菜单使用平台展示名。已绑定的会话按 `task_id` 读取原任务目录，调用时服务端再核查权限。旧模型不可用时沿用 Gateway 的默认选择行为，无可用项时停止调用。

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,12 +26,24 @@ import { SettingsView } from './index'
 
 const pluginEntries = vi.hoisted(() => ({ current: [] as PluginSettingsEntry[] }))
 const servedByCloud = vi.hoisted(() => vi.fn(() => false))
+const configSettingsRender = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/hermes-cloud-host', () => ({ servedByHermesCloud: servedByCloud }))
 
 vi.mock('./plugin-settings', async importOriginal => ({
   ...(await importOriginal<typeof PluginSettingsModule>()),
   usePluginSettingsEntries: () => pluginEntries.current
+}))
+
+vi.mock('./config-settings', () => ({
+  ConfigSettings: () => {
+    configSettingsRender()
+    return <div data-testid="local-config-settings-target" />
+  }
+}))
+
+vi.mock('./saas-account-settings', () => ({
+  SaaSAccountSettings: () => <div data-testid="saas-account-settings-target" />
 }))
 
 vi.mock('@/lib/external-link', async importOriginal => ({
@@ -83,6 +95,7 @@ beforeEach(() => {
   $commandPalettePage.set(null)
   $commandPaletteSeed.set(null)
   pluginEntries.current = []
+  configSettingsRender.mockClear()
   servedByCloud.mockClear()
   servedByCloud.mockReturnValue(false)
   vi.mocked(openExternalLink).mockClear()
@@ -131,6 +144,32 @@ describe('the full-page Settings home (HADESK-440)', () => {
       `${en.catalog.documentation}${copy.rows.documentation}`,
       `${labels['config:advanced']}${copy.rows.advanced}`
     ])
+  })
+
+  it('hides local model and provider setup in Zeroth account mode', () => {
+    window.hermesDesktop = {
+      ...originalDesktop,
+      saasAccount: { enabled: true } as NonNullable<typeof originalDesktop>['saasAccount']
+    } as typeof window.hermesDesktop
+
+    renderSettings('/settings')
+
+    expect(within(home()).queryByRole('button', { name: /^Models & fallbacks/ })).toBeNull()
+    expect(within(home()).queryByRole('button', { name: /^Providers & Keys/ })).toBeNull()
+  })
+
+  it.each(['config:model', 'providers'])('redirects the legacy %s deep link in Zeroth account mode', async tab => {
+    window.hermesDesktop = {
+      ...originalDesktop,
+      saasAccount: { enabled: true } as NonNullable<typeof originalDesktop>['saasAccount']
+    } as typeof window.hermesDesktop
+
+    renderSettings(`/settings?tab=${encodeURIComponent(tab)}`)
+
+    expect(configSettingsRender).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('local-config-settings-target')).toBeNull()
+    await waitFor(() => expect(location().params.get('tab')).toBe('saas-account'))
+    expect(screen.getByTestId('saas-account-settings-target')).toBeTruthy()
   })
 
   it('keeps the same inventory across Simple and Advanced modes and an offline host', () => {
