@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "product": "Zeroth AI SaaS",
+  "migration_head": "0023_payment_replays",
+  "previous_release_head": "0022_rate_activation",
+  "database": {
+    "engine": "postgresql",
+    "backup_format": "pg_dump custom",
+    "restore_order": [
+      "stop writers",
+      "capture database backup",
+      "restore into an isolated database",
+      "run alembic upgrade head",
+      "check /health/ready",
+      "compare orders, credits, reservations, memberships and releases",
+      "resume workers"
+    ],
+    "rollback_boundary": "Before accepting new external payment callbacks, restore the last verified database and deploy the matching server build."
+  },
+  "server": {
+    "runtime": "Python 3.14",
+    "health_endpoints": [
+      "/health/live",
+      "/health/ready",
+      "/health/fulfillment"
+    ],
+    "required_secrets": [
+      "SAAS_DATABASE_URL",
+      "SAAS_DATA_KEY",
+      "SAAS_RELEASE_KEY"
+    ],
+    "development_only_flags": [
+      "SAAS_TEST_PAYMENT_MODE",
+      "SAAS_MODEL_LOCAL_ORIGINS"
+    ]
+  },
+  "desktop": {
+    "start_command": "start-desktop.cmd",
+    "renderer_origin": "http://127.0.0.1:5174",
+    "saas_origin": "HERMES_SAAS_ORIGIN",
+    "model_configuration": "server_catalog_only",
+    "minimum_node": "26.12.1"
+  },
+  "release_checks": [
+    "clean database migration",
+    "previous release upgrade",
+    "custom format backup and restore",
+    "idempotent migration retry",
+    "paid order and issued credits retained",
+    "in-flight model reservation retained",
+    "enterprise membership and department retained",
+    "published desktop release retained",
+    "server health and desktop web entrypoints respond"
+  ]
+}

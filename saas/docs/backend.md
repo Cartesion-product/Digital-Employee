@@ -287,6 +287,14 @@ M23a 在不改变平台目录和桌面权限边界的前提下，使用运营端
 
 本次只证明阿里云 MaaS 的授权配置和协议兼容性，供应商控制台账单尚未核对。邮件服务、正式支付和外部企业 MCP 没有授权沙箱，仍按 M23b 待验证记录处理。模拟上游测试继续保留，用于失败、断流、权限和结算边界回归，不能替代真实供应商证据。
 
+### M24 · 发布演练、备份恢复与回滚边界
+
+发布参数和迁移顺序集中记录在 [`saas/deploy/release-manifest.json`](../deploy/release-manifest.json)。当前发行头为 `0023_payment_replays`，上一发行头为 `0022_rate_activation`。服务器必须提供 `SAAS_DATABASE_URL`、稳定的 `SAAS_DATA_KEY` 和 `SAAS_RELEASE_KEY`，本机测试支付开关和本地模型地址不进入正式环境。就绪检查仍以 `/health/live`、`/health/ready` 和 `/health/fulfillment` 为准，迁移头不匹配时只允许存活探针返回成功。
+
+[`test_m24_release_rehearsal.py`](../api/tests/test_m24_release_rehearsal.py) 使用隔离 PostgreSQL 实际执行自定义格式 `pg_dump` 与 `pg_restore`。样例库包含已支付订单和履约事件、积分批次与不可变 grant、运行中的 `model_calls`、`reserved` 的模型预占、企业成员及部门、模型费率和已签名的桌面发布归档。恢复后先回退到 `0022_rate_activation`，再升级到 head 并重复执行升级，随后以新的应用实例检查三个健康探针，并将这些业务行与备份前快照逐项比较。
+
+演练脚本 [`run_m24_release_rehearsal.ps1`](../../scripts/run_m24_release_rehearsal.ps1) 还检查 8012 的首页、运营和账号入口，以及 5174 Desktop 渲染器。恢复期间不释放在途预占，不重发已支付订单，已发布包和成员部门关系保持不变。真实上线仍需在获授权的邮件、正式支付和外部企业 MCP 环境重复同一顺序，并由业务确认最终回滚窗口。
+
 ## 2026-12-15 平台模型目录与企业权限
 
 迁移 `0009_model_catalog` 的 `platform_models` 以稳定 UUID 和唯一平台标识关联 `model_rates`。输入输出分别按每百万 Token 设置非负积分，保留四位小数和版本，未结算。目录不再请求上游。`GET /api/v1/models` 可按 `tenant_id` 或已绑定的 `task_id` 获取当前上架、企业与成员范围的交集。默认模型受限时取标识排序首项。空集合禁止推理。推理根据持久化任务归属重新检查。

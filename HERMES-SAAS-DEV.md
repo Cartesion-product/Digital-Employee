@@ -43,6 +43,8 @@
 
 **本轮完成 · 2026-12-18 · M23a 模型供应商联调**　使用本机已获授权的阿里云 MaaS 兼容端点和 `deepseek-v4.1-flash`，新增隔离验收脚本，真实 Electron 从账号恢复、工作区打开到流式对话均走 SaaS 模型桥。两次实际模型调用均记录成功、HTTP 200、输入输出 Token、首字节和总耗时，并分别与积分预占、扣费流水核对。另修复首启账号状态更新偶发停在“正在读取账号”的渲染竞态。无新增迁移。邮件、正式支付和外部企业 MCP 尚无获授权沙箱，M23 尚未全部完成。
 
+**本轮完成 · 2026-12-18 · M24 发布演练与回滚边界**　新增无密钥发布清单 `saas/deploy/release-manifest.json`，声明当前和上一迁移头、备份恢复顺序、服务器健康探针、桌面启动入口、必需密钥和开发开关。新增 `scripts/run_m24_release_rehearsal.ps1` 与 `saas/api/tests/test_m24_release_rehearsal.py`，在隔离 PostgreSQL 中执行干净迁移、M23 上一迁移回放、`pg_dump` 自定义格式备份、恢复、重复升级和 API 重启健康检查，并逐项比较已支付订单、已发积分、在途模型预占、企业成员部门、模型调用审计和已发布桌面版本。脚本另复跑运营与企业入口及桌面账号、账单、目录和发布 UI 回归。无新增数据库迁移。
+
 **继续进行 · M23b 外部渠道联调**　保留 M23a 的真实模型证据，待配置邮件服务商、支付测试环境和企业 MCP 后逐项验证协议、回调、退款、错误恢复和撤权。缺少授权时只保留隔离模拟记录，不把模拟结果标成真实接入。
 
 **M21 已完成 · 2026-12-18**　平台运营对账页面、重复支付通知追踪、模型结算差额预览、积分包受控补发和预约费率均已完成。三个新迁移已应用本机开发库，浏览器实测运营补发、账本、人工结算、审计及费率预约。API 全量和专项、迁移与真实 Electron 双空间回归完成。开发页面可通过 [运营对账](http://127.0.0.1:8012/ops/reconciliation) 与 [模型费率](http://127.0.0.1:8012/ops/models) 打开，登录需现有平台运营账号。详见本节 M21 验收日志和相关后端、管理端契约。支付与模型仍为隔离模拟，未连接外部渠道。
@@ -157,6 +159,8 @@ M12 已用 `saas-release.json` 里的安装清单比较本地受管文件和新�
 | 2026-12-18 | M21 · 运营对账、费率与受控补偿 | 新增运营统一对账页、支付差异及重放登记、预约费率和账本追溯。人工结算先预览差额，订单补发要求有效支付收据且无退款终态或既有权益。更新任务书、后端、Web 管理设计及 API 操作说明。实现提交 `184ad111`。 | 最新 API 全量 `107 passed, 2 skipped`；M21 核心及 M19/M20 回归 `32 passed`。真实 Electron 双空间购买与用量结算 `2 passed`。Playwright 使用隔离 PostgreSQL 验收订单补发、积分流水、断流模型核对与审计；宽屏、390px 窄屏和费率预约均实测。`ruff 0.15.22`、shims 和 `git diff --check` 通过。开发库 `0023_payment_replays (head)`，`alembic check` 无差异；8012 ready，履约 worker enabled。健康度门槛列出 19 项分布于本阶段未修改文件的既有问题，M21 修改文件未新增报告。Windows Lefthook 提交钩子因 shell 引号错误退出，手动检查通过后在提交命令中单次设定 `LEFTHOOK=0`。外部支付和供应商未接入。 |
 | 2026-12-18 | M22 · 桌面设置收敛与跨端回归 | 产品账号模式隐藏本地模型与 Provider 设置，并将历史深链导向账号页；普通 Hermes 设置不变。新增统一隔离验收脚本 `scripts/run_m22_acceptance.ps1`。无数据库迁移。 | 脚本全量通过：桌面 Vitest `195 passed`，TypeScript 类型检查通过，隔离 PostgreSQL API 与迁移套件 `109 passed in 354.76s`。真实 Electron 个人与企业空间各三次回环模型调用，分别为 435 Token、6 个最小积分单位；Connector Agent 撤权回归包含在全量套件中。脚本不写测试报告或凭据文件。改动已在当前分支提交 `b917184f`。支付、邮件和模型仍使用隔离模拟，真实供应商留待 M23。 |
 | 2026-12-18 | M23a · 阿里云 MaaS 模型真实联调 · 已完成 | 新增 `scripts/run_m23_model_acceptance.ps1`、`saas/api/tests/test_m23_live_provider.py` 和 Electron 流程 `apps/desktop/scripts/test-saas-live-model.mjs`。修复首启账号状态从 IPC 返回后仍停在“正在读取账号”的渲染竞态，并让测试可复用桌面驱动脚本。无数据库迁移。 | 使用 `saas/api/.env.local` 中已获授权的阿里云 MaaS HTTPS 配置，隔离 PostgreSQL 与真实上游执行 `& '.\\scripts\\run_m23_model_acceptance.ps1'`，最近一次 `1 passed in 59.78s`。桌面实际产生 1 次流式和 1 次普通调用，均 HTTP 200、状态 success，分别记录 Token、首字节、总耗时、请求/响应审计；两笔均按预占 ID 与 spend 账本核对，结果已脱敏输出。复跑时发现冷启动遮罩节点尚未挂载就被测试误判为隐藏，已改为等待遮罩挂载后再等待退出。供应商控制台账单未核对，邮件、正式支付和外部企业 MCP 待授权，M23 继续进行。 |
+
+| 2026-12-18 | M24 · 发布演练与回滚边界 · 已完成 | 新增 `saas/deploy/release-manifest.json`、`scripts/run_m24_release_rehearsal.ps1` 和 `saas/api/tests/test_m24_release_rehearsal.py`。无新增迁移。清单固定 `0023_payment_replays` 为当前头、`0022_rate_activation` 为上一发行头，明确 `SAAS_DATA_KEY`、`SAAS_RELEASE_KEY` 等服务密钥与测试开关不得进入正式环境。 | 隔离 PostgreSQL 专项 `2 passed`，实际执行自定义格式 `pg_dump`/`pg_restore`，从当前头回退到 `0022_rate_activation` 后升级到 head 并重复升级，恢复后 `/health/live`、`/health/ready`、`/health/fulfillment` 均符合预期。备份前后核对已支付订单、履约状态、积分发放流水、企业成员部门、已发布版本、运行中的模型调用和 `reserved` 预占。`scripts/run_m24_release_rehearsal.ps1` 另检查 8012 Web 入口与 5174 Desktop 渲染器，并复跑账号、账单、目录和发布 UI。M23b 真实邮件、支付和外部 MCP 仍等待授权沙箱。 |
 
 **2026-12-15 文档复核**　删除 M08b1 后的多余空行，验收日志从仅显示 16 条恢复为 24 条，补齐 M09 任务卡、用户反馈和专项设计入口。复跑[第 6 节](#6-验证命令和统一演示数据)中资源库、模型权限及推理的 6 项测试，全部通过。`alembic current` 为 `0010_resources (head)`，`alembic check` 无差异。
 
@@ -431,9 +435,11 @@ V3 图基于 `60f02fd5`。初版任务书基于 `67d7819c`，M03 开发基线为
 
 #### M24 · 发布演练和回滚
 
-**实现**　整理部署参数、迁移顺序、桌面与服务器兼容范围、监控和告警。准备配置包和数据库备份、恢复、回滚、在途订单与预占积分的核对流程。在隔离环境演练升级和恢复。
+**已完成 · 2026-12-18**　发布清单位于 `saas/deploy/release-manifest.json`，固定当前迁移头 `0023_payment_replays`、上一发行头 `0022_rate_activation`、服务器健康探针、桌面渲染器和 `start-desktop.cmd` 入口。`scripts/run_m24_release_rehearsal.ps1` 驱动隔离 PostgreSQL 自定义格式备份恢复、上一发行升级、重复迁移和服务重启，并复跑管理端和桌面 UI。演练数据覆盖已支付订单、已发积分、运行中的模型调用和预占、企业成员部门和已发布助手版本。开发支付开关和本机模型地址被列为正式环境禁止项。
 
 **验收**　从干净环境部署一次，再从上一版本升级一次。模拟中断后恢复，验证已支付订单、已发积分、在途扣分、成员权限和安装版本。交付实测结果与未决发行条件。真实上线由用户另行安排。
+
+**验收记录**　`tests/test_m24_release_rehearsal.py` 在隔离库通过 `2 passed`。实际执行 `pg_dump -Fc` 与 `pg_restore`，恢复后从 `0022_rate_activation` 升级到 head 并重复升级，`/health/live`、`/health/ready`、`/health/fulfillment` 分别返回 `live`、`ready`、`disabled`。备份前后逐项比较订单、履约、积分 grant、`reserved` 预占、企业成员与部门、`model_calls` 审计和发布包归档。完整命令为 `scripts/run_m24_release_rehearsal.ps1`，要求先运行 `start-desktop.cmd`。正式支付、邮件和外部企业 MCP 仍未获授权，不能据此宣称已上线。
 
 ## 6. 验证命令和统一演示数据
 
@@ -487,6 +493,7 @@ python scripts/check
 | M21 平台运营与对账 | 运营对账、模型费率与调用核对见 [运营对账](http://127.0.0.1:8012/ops/reconciliation) 和 [模型费率](http://127.0.0.1:8012/ops/models)。浏览器与接口验收结果见本节 M21 日志。 |
 | M22 跨端回归与旧版升级 | 从仓库根目录执行 `scripts/run_m22_acceptance.ps1`。脚本依赖、隔离数据和覆盖范围见[后端设计](saas/docs/backend.md#m22-隔离测试数据与跨端回归)、[桌面设计](saas/docs/desktop.md#m22-跨端回归与旧版升级)和[管理端设计](saas/docs/web-admin.md#m22-个人企业与平台运营回归)。 |
 | M23a 阿里云模型真实联调 | 保持 `start-desktop.cmd` 提供 8012 与 5174 后，从仓库根执行 `scripts/run_m23_model_acceptance.ps1`。脚本读取本机忽略配置中的 `SAAS_MODEL_ORIGIN` 和 `SAAS_MODEL_KEY`，只允许 `.maas.aliyuncs.com` HTTPS 端点，使用隔离 PostgreSQL 和临时 Electron 账号目录；不会把密钥或令牌写入报告。 |
+| M24 发布演练与回滚边界 | 先从仓库根执行 `start-desktop.cmd`，再执行 `scripts/run_m24_release_rehearsal.ps1`。脚本读取无密钥的 `saas/deploy/release-manifest.json`，启动隔离 `postgres-test`，运行 `pg_dump`/`pg_restore`、上一迁移升级、API 健康检查和桌面管理 UI 回归；不写测试报告或凭据文件。 |
 | 全链路 | M23b 继续补充获授权邮件、支付和企业 MCP 沙箱证据；模拟环境结果不能替代真实集成记录。 |
 
 ### 贯穿各轮的同一组演示场景
